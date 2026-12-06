@@ -48,11 +48,11 @@ def show_garment_image(item: dict[str, Any], *, width: str = "stretch") -> None:
     if path:
         st.image(str(path), use_container_width=(width == "stretch"))
     else:
-        st.caption("صورة المنتج غير موجودة في مجلد Dataset/Catalog.")
+        st.caption("Product image not found in Dataset/Catalog.")   
 
 
 st.set_page_config(
-    page_title="غرفة القياس الافتراضية",
+    page_title="Virtual Fitting Room",
     page_icon="🪞",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -60,7 +60,7 @@ st.set_page_config(
 
 catalog = load_catalog()
 if not catalog:
-    st.error("تعذر تحميل الكتالوج. تأكد من وجود Dataset/Catalog/catalog_metadata.json.")
+    st.error("Unable to load the catalog. Ensure Dataset/Catalog/catalog_metadata.json exists.")
     st.stop()
 
 catalog_by_id = {str(item.get("product_id")): item for item in catalog}
@@ -68,98 +68,98 @@ st.session_state.setdefault("selected_product_id", "")
 st.session_state.setdefault("confirmed_product_id", "")
 st.session_state.setdefault("catalog_page", 0)
 
-st.title("🪞 غرفة القياس الافتراضية")
-st.caption("التقط صورة أو ارفعها، ثم اختر قطعة من كتالوج الملابس.")
+st.title("🪞 Virtual Fitting Room")
+st.caption("Take or upload a photo, then choose an item from the clothing catalog.")
 
 with st.sidebar:
-    st.header("تصفية الكتالوج")
+    st.header("Filter catalog")
     categories = sorted(
         {str(item.get("target_category", "Other")) for item in catalog}
     )
-    selected_category = st.selectbox("الفئة", ["الكل", *categories])
-    category_items = catalog if selected_category == "الكل" else [
+    selected_category = st.selectbox("Category", ["All", *categories])
+    category_items = catalog if selected_category == "All" else [
         item for item in catalog if item.get("target_category") == selected_category
     ]
 
     clothing_types = sorted(
         {str(item.get("clothing_type", "Other")) for item in category_items}
     )
-    selected_type = st.selectbox("نوع الملابس", ["الكل", *clothing_types])
+    selected_type = st.selectbox("Clothing type", ["All", *clothing_types])
 
     colors = sorted(
         {str(item.get("color", "Other")) for item in category_items}
     )
-    selected_color = st.selectbox("اللون", ["كل الألوان", *colors])
-    search_text = st.text_input("بحث بالاسم أو رقم المنتج")
+    selected_color = st.selectbox("Color", ["All colors", *colors])
+    search_text = st.text_input("Search by product name or ID")
 
     st.divider()
-    st.subheader("القطعة المختارة")
+    st.subheader("Selected item")
     selected_item = catalog_by_id.get(st.session_state.selected_product_id)
     if selected_item:
         show_garment_image(selected_item)
         st.write(display_name(selected_item))
-        st.caption(f"رقم المنتج: {selected_item.get('product_id', '—')}")
-        if st.button("إلغاء الاختيار", use_container_width=True):
+        st.caption(f"Product ID: {selected_item.get('product_id', '—')}")
+        if st.button("Clear selection", use_container_width=True):
             st.session_state.selected_product_id = ""
             st.session_state.confirmed_product_id = ""
             st.rerun()
     else:
-        st.caption("اختر قطعة من الكتالوج لعرضها هنا.")
+        st.caption("Choose an item from the catalog to preview it here.")
 
 left, right = st.columns([1, 1.25], gap="large")
 with left:
-    st.subheader("صورة المستخدم")
+    st.subheader("Your photo")
     image_source = st.radio(
-        "مصدر الصورة",
-        ["التقاط بالكاميرا", "رفع صورة"],
+        "Photo source",
+        ["Take a photo", "Upload an image"],
         horizontal=True,
         label_visibility="collapsed",
     )
-    if image_source == "التقاط بالكاميرا":
-        person_image = st.camera_input("التقط صورة")
+    if image_source == "Take a photo":
+        person_image = st.camera_input("Take a photo")
     else:
         person_image = st.file_uploader(
-            "اختر صورة بصيغة JPG أو PNG",
+            "Choose a JPG or PNG image",
             type=["jpg", "jpeg", "png"],
         )
 
     if person_image:
-        st.image(person_image, caption="الصورة التي سيتم استخدامها", use_container_width=True)
+        st.image(person_image, caption="Photo to use", use_container_width=True)
     else:
-        st.info("التقط صورة أو ارفع صورة لعرضها هنا.")
+        st.info("Take or upload a photo to preview it here.")
 
 with right:
-    st.subheader("معاينة الاختيار")
+    st.subheader("Selection preview")
     if selected_item:
         preview_columns = st.columns(2)
         with preview_columns[0]:
             if person_image:
-                st.image(person_image, caption="صورة المستخدم", use_container_width=True)
+                st.image(person_image, caption="Your photo", use_container_width=True)
             else:
-                st.info("صورة المستخدم غير محددة")
+                st.info("No photo selected.")
         with preview_columns[1]:
             show_garment_image(selected_item)
             st.caption(display_name(selected_item))
 
-        if st.button("تأكيد اختيار القطعة", type="primary", use_container_width=True):
+        if st.button("Confirm selection", type="primary", use_container_width=True):
             st.session_state.confirmed_product_id = str(selected_item.get("product_id", ""))
         if st.session_state.confirmed_product_id == str(selected_item.get("product_id", "")):
-            st.success(f"تم حفظ اختيار المنتج رقم {selected_item.get('product_id')}.")
+            st.success(f"Saved selection for product {selected_item.get('product_id')}.")
         st.caption(
-            "هذه معاينة للصورة والقطعة المختارة. توليد صورة القياس يحتاج إلى ربط نموذج Virtual Try-On."
+            "This is a preview of your photo and selected item. Generating a try-on image requires connecting a Virtual Try-On model."
         )
     else:
-        st.info("اختر قطعة من الكتالوج لعرضها بجانب صورتك.")
+        st.info("Choose an item from the catalog to see it next to your photo.")
 
 st.divider()
-st.subheader("كتالوج الملابس")
+st.subheader("Clothing catalog")
 
 filtered_items = []
 normalized_search = search_text.strip().casefold()
 for item in category_items:
-    if selected_type != "الكل" and item.get("clothing_type") != selected_type:
+    if selected_type != "All" and item.get("clothing_type") != selected_type:
         continue
-    if selected_color != "كل الألوان" and item.get("color") != selected_color:
+    if selected_color != "All colors" and item.get("color") != selected_color:
         continue
     searchable_text = f"{display_name(item)} {item.get('product_id', '')}".casefold()
     if normalized_search and normalized_search not in searchable_text:
@@ -167,22 +167,22 @@ for item in category_items:
     filtered_items.append(item)
 
 if not filtered_items:
-    st.warning("لا توجد منتجات مطابقة للفلاتر الحالية.")
+    st.warning("No products match the current filters.")
 else:
     total_pages = max(1, (len(filtered_items) + PAGE_SIZE - 1) // PAGE_SIZE)
     st.session_state.catalog_page = min(st.session_state.catalog_page, total_pages - 1)
     page_columns = st.columns([1, 3, 1])
     with page_columns[0]:
-        if st.button("← السابق", disabled=st.session_state.catalog_page == 0):
+        if st.button("← Previous", disabled=st.session_state.catalog_page == 0):
             st.session_state.catalog_page -= 1
             st.rerun()
     with page_columns[1]:
         st.caption(
-            f"صفحة {st.session_state.catalog_page + 1} من {total_pages} · "
-            f"{len(filtered_items)} منتج"
+            f"Page {st.session_state.catalog_page + 1} of {total_pages} · "
+            f"{len(filtered_items)} products"
         )
     with page_columns[2]:
-        if st.button("التالي →", disabled=st.session_state.catalog_page >= total_pages - 1):
+        if st.button("Next →", disabled=st.session_state.catalog_page >= total_pages - 1):
             st.session_state.catalog_page += 1
             st.rerun()
 
@@ -201,7 +201,7 @@ else:
                 )
                 is_selected = product_id == st.session_state.selected_product_id
                 if st.button(
-                    "تم الاختيار ✓" if is_selected else "اختيار القطعة",
+                    "Selected ✓" if is_selected else "Select item",
                     key=f"select-{product_id}",
                     type="primary" if is_selected else "secondary",
                     use_container_width=True,

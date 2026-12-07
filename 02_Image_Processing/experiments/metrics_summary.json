@@ -1,0 +1,48 @@
+{
+  "sample_source": "Dataset/Samples",
+  "sample_count": 8,
+  "preprocessing": {
+    "Baseline (Gaussian + HistEq)": {
+      "psnr": 9.705,
+      "ssim": 0.2429
+    },
+    "Proposed (Bilateral + CLAHE)": {
+      "psnr": 19.364,
+      "ssim": 0.6827
+    }
+  },
+  "segmentation": {
+    "Baseline (Otsu)": {
+      "warm_latency_ms": 33.47,
+      "approx_fps": 29.9,
+      "mean_fg_ratio": 0.229,
+      "iou": 0.7312,
+      "dice": 0.8031,
+      "accuracy": 0.9558
+    },
+    "Baseline (GrabCut)": {
+      "warm_latency_ms": 3868.67,
+      "approx_fps": 0.3,
+      "mean_fg_ratio": 0.2586,
+      "iou": 0.6553,
+      "dice": 0.7813,
+      "accuracy": 0.8998
+    },
+    "MediaPipe Binary (Fast)": {
+      "warm_latency_ms": 52.22,
+      "approx_fps": 19.2,
+      "mean_fg_ratio": 0.2349,
+      "iou": 0.9612,
+      "dice": 0.9801,
+      "accuracy": 0.9932
+    },
+    "Proposed (MediaPipe Multiclass + Morph)": {
+      "warm_latency_ms": 271.64,
+      "approx_fps": 3.7,
+      "mean_fg_ratio": 0.1812,
+      "iou": 0.9624,
+      "dice": 0.9807,
+      "accuracy": 0.9935
+    }
+  }
+}

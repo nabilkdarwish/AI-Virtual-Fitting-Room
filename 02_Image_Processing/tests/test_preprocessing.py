@@ -48,6 +48,29 @@ def test_resize_with_padding_preserves_target_shape_and_maps_keypoints() -> None
     assert 0.0 <= mapped["left_shoulder"][1] < 512.0
 
 
+def test_preprocess_accepts_01_landmark_objects_and_dicts() -> None:
+    class MockLandmarkPoint:
+        def __init__(self, pixel_x: int, pixel_y: int, visible: bool = True) -> None:
+            self.pixel_x = pixel_x
+            self.pixel_y = pixel_y
+            self.x = pixel_x / 1280.0
+            self.y = pixel_y / 720.0
+            self.visible = visible
+
+    frame = _sample_rgb_frame(720, 1280)
+    keypoints = {
+        "left_shoulder": MockLandmarkPoint(420, 200, visible=True),
+        "right_shoulder": {"pixel": {"x": 860, "y": 200}, "visible": True},
+        "hidden_wrist": MockLandmarkPoint(0, 0, visible=False),
+    }
+
+    _, mapped, _ = preprocess_frame(frame, keypoints_dict=keypoints)
+    assert "left_shoulder" in mapped
+    assert "right_shoulder" in mapped
+    assert "hidden_wrist" not in mapped
+    assert mapped["left_shoulder"][0] < mapped["right_shoulder"][0]
+
+
 def test_denoise_methods_return_same_shape_uint8() -> None:
     frame = _sample_rgb_frame(240, 320)
     for method in ("bilateral", "gaussian", "none"):

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import cv2
 import numpy as np
 
@@ -67,12 +69,55 @@ def resize_with_padding(
     return canvas, transform_info
 
 
+def _extract_xy_from_landmark(
+    coords: object,
+    src_w: float,
+    src_h: float,
+    normalized: bool,
+) -> tuple[float, float] | None:
+    """Extract (x_px, y_px) from a tuple/list, 01_Computer_Vision LandmarkPoint, or dict."""
+    if coords is None:
+        return None
+
+    # 1. Support 01_Computer_Vision LandmarkPoint objects (.pixel_x/.pixel_y or .x/.y)
+    if hasattr(coords, "pixel_x") and hasattr(coords, "pixel_y"):
+        if hasattr(coords, "visible") and not bool(getattr(coords, "visible")):
+            return None
+        if normalized and hasattr(coords, "x") and hasattr(coords, "y"):
+            return float(coords.x) * src_w, float(coords.y) * src_h
+        return float(coords.pixel_x), float(coords.pixel_y)
+
+    # 2. Support serialized LandmarkPoint.to_dict() payloads
+    if isinstance(coords, dict):
+        if "visible" in coords and not bool(coords["visible"]):
+            return None
+        if not normalized and isinstance(coords.get("pixel"), dict):
+            px = coords["pixel"]
+            return float(px["x"]), float(px["y"])
+        if isinstance(coords.get("normalized"), dict):
+            nm = coords["normalized"]
+            return float(nm["x"]) * src_w, float(nm["y"]) * src_h
+        if "x" in coords and "y" in coords:
+            x, y = float(coords["x"]), float(coords["y"])
+            return (x * src_w, y * src_h) if normalized else (x, y)
+        return None
+
+    # 3. Standard (x, y) tuple or sequence
+    try:
+        x, y = float(coords[0]), float(coords[1])  # type: ignore[index]
+    except (TypeError, IndexError, KeyError):
+        return None
+    if normalized:
+        return x * src_w, y * src_h
+    return x, y
+
+
 def map_keypoints_to_resized(
-    keypoints_dict: dict[str, tuple[float, float]] | None,
+    keypoints_dict: dict[str, object] | None,
     transform_info: dict[str, int | float],
     normalized: bool = False,
 ) -> dict[str, tuple[float, float]]:
-    """Project source keypoints into the letterbox-resized frame coordinate space."""
+    """Project source keypoints (tuples, dicts, or LandmarkPoint) into resized coordinates."""
     if not keypoints_dict:
         return {}
 
@@ -84,12 +129,10 @@ def map_keypoints_to_resized(
 
     mapped: dict[str, tuple[float, float]] = {}
     for name, coords in keypoints_dict.items():
-        if coords is None or len(coords) < 2:
+        extracted = _extract_xy_from_landmark(coords, src_w, src_h, normalized)
+        if extracted is None:
             continue
-        x, y = float(coords[0]), float(coords[1])
-        if normalized:
-            x *= src_w
-            y *= src_h
+        x, y = extracted
         mapped[name] = (x * scale + pad_left, y * scale + pad_top)
     return mapped
 
@@ -156,7 +199,7 @@ def enhance_lighting(
 
 def preprocess_frame(
     frame: np.ndarray,
-    keypoints_dict: dict[str, tuple[float, float]] | None = None,
+    keypoints_dict: dict[str, Any] | None = None,
     config: ImageProcessingConfig = DEFAULT_CONFIG,
     keypoints_normalized: bool = False,
 ) -> tuple[np.ndarray, dict[str, tuple[float, float]], dict[str, int | float]]:

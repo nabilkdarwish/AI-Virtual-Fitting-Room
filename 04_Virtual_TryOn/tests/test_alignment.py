@@ -202,3 +202,61 @@ def test_garment_loader_caches_file_loads(tmp_path: Path) -> None:
     g1 = loader.load(img_path, clothing_type="Tops")
     g2 = loader.load(img_path, clothing_type="Tops")
     assert g1 is g2
+
+    # Overwriting the file with different content/size must invalidate cache
+    bigger = np.zeros((220, 200, 4), dtype=np.uint8)
+    bigger[20:200, 20:180, :3] = (40, 160, 80)
+    bigger[20:200, 20:180, 3] = 255
+    Image.fromarray(bigger).save(img_path)
+    g3 = loader.load(img_path, clothing_type="Tops")
+    assert g3 is not g1
+
+
+def test_vertical_offset_moves_quad_and_points_equally() -> None:
+    loaded = load_garment_from_array(_make_synthetic_shirt_rgb())
+    kp = {
+        "left_shoulder": (320.0, 140.0),
+        "right_shoulder": (200.0, 140.0),
+        "left_hip": (310.0, 320.0),
+        "right_hip": (210.0, 320.0),
+    }
+    a0 = compute_garment_alignment(loaded, kp, (512, 512, 3), config=TryOnConfig(vertical_offset_ratio=0.0))
+    a1 = compute_garment_alignment(loaded, kp, (512, 512, 3), config=TryOnConfig(vertical_offset_ratio=0.10))
+
+    assert a0.valid and a1.valid
+    assert a0.target_points is not None and a1.target_points is not None
+    assert a0.target_quad is not None and a1.target_quad is not None
+
+    pts_dy = float(np.mean(a1.target_points[:, 1] - a0.target_points[:, 1]))
+    quad_dy = float(np.mean(a1.target_quad[:, 1] - a0.target_quad[:, 1]))
+    assert abs(pts_dy - quad_dy) < 1e-2
+
+
+def test_non_finite_landmarks_are_safely_ignored() -> None:
+    kp = {
+        "left_shoulder": (float("nan"), 140.0),
+        "right_shoulder": (200.0, float("inf")),
+        "nose": (256.0, 90.0),
+    }
+    extracted = extract_pixel_keypoints(kp, frame_width=512, frame_height=512)
+    assert "left_shoulder" not in extracted
+    assert "right_shoulder" not in extracted
+    assert extracted["nose"] == (256.0, 90.0)
+
+
+def test_aligner_resets_temporal_state_across_resolution_changes() -> None:
+    loaded = load_garment_from_array(_make_synthetic_shirt_rgb())
+    aligner = GarmentAligner(TryOnConfig(alignment_smoothing_alpha=0.2))
+    kp_small = {
+        "left_shoulder": (320.0, 140.0),
+        "right_shoulder": (200.0, 140.0),
+        "left_hip": (310.0, 320.0),
+        "right_hip": (210.0, 320.0),
+    }
+    kp_large = {k: (v[0] * 2.0, v[1] * 2.0) for k, v in kp_small.items()}
+
+    a1 = aligner.align(loaded, kp_small, (512, 512, 3), apply_smoothing=True)
+    a2 = aligner.align(loaded, kp_large, (1024, 1024, 3), apply_smoothing=True)
+    assert not a1.smoothed
+    assert not a2.smoothed  # Resolution change must reset EMA instead of mixing 512px & 1024px!
+    assert a2.center_px[0] > 450.0

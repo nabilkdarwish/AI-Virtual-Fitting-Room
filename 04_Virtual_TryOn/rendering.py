@@ -182,7 +182,9 @@ class GarmentRenderer:
         warped: WarpedGarment,
         person_rgb: np.ndarray,
         person_mask: np.ndarray | None = None,
+        config: TryOnConfig | None = None,
     ) -> RenderedGarment:
+        active_cfg = config if config is not None else self.config
         rgb = warped.rgb.copy()
         alpha = warped.alpha.astype(np.float32).copy()
         gain = 1.0
@@ -197,18 +199,18 @@ class GarmentRenderer:
                 lighting_gain=1.0,
             )
 
-        if self.config.enable_lighting_match:
+        if active_cfg.enable_lighting_match:
             rgb, gain = match_garment_lighting(
-                rgb, alpha, person_rgb, person_mask=person_mask, config=self.config
+                rgb, alpha, person_rgb, person_mask=person_mask, config=active_cfg
             )
 
-        if self.config.enable_body_shading:
+        if active_cfg.enable_body_shading:
             rgb, shading_map = apply_body_shading(
-                rgb, alpha, person_rgb, config=self.config
+                rgb, alpha, person_rgb, config=active_cfg
             )
 
         contact_shadow = compute_contact_shadow(
-            alpha, person_mask=person_mask, config=self.config
+            alpha, person_mask=person_mask, config=active_cfg
         )
         return RenderedGarment(
             rgb=rgb,

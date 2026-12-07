@@ -68,6 +68,10 @@ def extract_pixel_keypoints(
     if not landmarks:
         return {}
 
+    def _store_finite(key: str, x_val: float, y_val: float) -> None:
+        if math.isfinite(x_val) and math.isfinite(y_val):
+            out[key] = (x_val, y_val)
+
     out: dict[str, tuple[float, float]] = {}
     for name, pt in landmarks.items():
         if pt is None:
@@ -78,17 +82,17 @@ def extract_pixel_keypoints(
             if hasattr(pt, "visible") and not bool(getattr(pt, "visible")):
                 continue
             if normalized and hasattr(pt, "x") and hasattr(pt, "y"):
-                out[name] = (float(pt.x) * frame_width, float(pt.y) * frame_height)
+                _store_finite(name, float(pt.x) * frame_width, float(pt.y) * frame_height)
             else:
-                out[name] = (float(pt.pixel_x), float(pt.pixel_y))
+                _store_finite(name, float(pt.pixel_x), float(pt.pixel_y))
             continue
 
         if hasattr(pt, "x") and hasattr(pt, "y"):
             x_val, y_val = float(pt.x), float(pt.y)
             if normalized or (0.0 <= x_val <= 1.0 and 0.0 <= y_val <= 1.0 and frame_width > 2):
-                out[name] = (x_val * frame_width, y_val * frame_height)
+                _store_finite(name, x_val * frame_width, y_val * frame_height)
             else:
-                out[name] = (x_val, y_val)
+                _store_finite(name, x_val, y_val)
             continue
 
         # 2. Dict payload
@@ -97,18 +101,18 @@ def extract_pixel_keypoints(
                 continue
             if not normalized and isinstance(pt.get("pixel"), dict):
                 px = pt["pixel"]
-                out[name] = (float(px["x"]), float(px["y"]))
+                _store_finite(name, float(px["x"]), float(px["y"]))
                 continue
             if isinstance(pt.get("normalized"), dict):
                 nm = pt["normalized"]
-                out[name] = (float(nm["x"]) * frame_width, float(nm["y"]) * frame_height)
+                _store_finite(name, float(nm["x"]) * frame_width, float(nm["y"]) * frame_height)
                 continue
             if "x" in pt and "y" in pt:
                 x_val, y_val = float(pt["x"]), float(pt["y"])
-                out[name] = (
-                    (x_val * frame_width, y_val * frame_height)
-                    if normalized
-                    else (x_val, y_val)
+                _store_finite(
+                    name,
+                    x_val * frame_width if normalized else x_val,
+                    y_val * frame_height if normalized else y_val,
                 )
             continue
 
@@ -117,8 +121,10 @@ def extract_pixel_keypoints(
             x_val, y_val = float(pt[0]), float(pt[1])
         except (TypeError, IndexError, KeyError):
             continue
-        out[name] = (
-            (x_val * frame_width, y_val * frame_height) if normalized else (x_val, y_val)
+        _store_finite(
+            name,
+            x_val * frame_width if normalized else x_val,
+            y_val * frame_height if normalized else y_val,
         )
 
     return out
@@ -331,28 +337,40 @@ def compute_garment_alignment(
 
     # Fit an optimal similarity/affine transform from the garment anchors to target anchors
     affine_mat, _ = cv2.estimateAffinePartial2D(source_points, target_points, method=cv2.LMEDS)
-    if affine_mat is None:
-        affine_mat = cv2.getAffineTransform(
-            np.array(
-                [
-                    garment.anchors["left_shoulder"],
-                    garment.anchors["right_shoulder"],
-                    garment.anchors["hem_center"],
-                ],
-                dtype=np.float32,
-            ),
-            np.array([t_sh_l, t_sh_r, t_hem_c], dtype=np.float32),
-        )
-    affine_mat = affine_mat.astype(np.float32)
+    if affine_mat is None or not np.isfinite(affine_mat).all():
+        try:
+            affine_mat = cv2.getAffineTransform(
+                np.array(
+                    [
+                        garment.anchors["left_shoulder"],
+                        garment.anchors["right_shoulder"],
+                        garment.anchors["hem_center"],
+                    ],
+                    dtype=np.float32,
+                ),
+                np.array([t_sh_l, t_sh_r, t_hem_c], dtype=np.float32),
+            )
+        except cv2.error:
+            affine_mat = None
 
-    # Project garment corners through a torso trapezoid quad anchored to shoulder/hem width
-    quad_top_y = float(np.dot(collar_pt - sh_mid, u_down)) - 0.04 * target_height
-    quad_bot_y = float(np.dot(t_hem_c - sh_mid, u_down)) + 0.04 * target_height
+    center = 0.5 * (collar_pt + t_hem_c)
+    scale_x = target_width / max(1.0, gw)
+    scale_y = target_height / max(1.0, gh)
+
+    if affine_mat is None or not np.isfinite(affine_mat).all():
+        tx = float(center[0]) - 0.5 * gw * scale_x
+        ty = float(center[1]) - 0.5 * gh * scale_y
+        affine_mat = np.array([[scale_x, 0.0, tx], [0.0, scale_y, ty]], dtype=np.float32)
+    else:
+        affine_mat = affine_mat.astype(np.float32)
+
+    # Project garment corners through a torso trapezoid quad anchored directly to collar & hem
+    # (avoids double-applying vertical_offset_ratio and keeps quad aligned when user leans)
     top_half = 0.5 * target_width
     bot_half = 0.5 * max(target_width * 0.88, float(np.linalg.norm(t_hem_r - t_hem_l)) * 1.18)
 
-    top_c = sh_mid + u_down * quad_top_y + vert_shift
-    bot_c = sh_mid + u_down * quad_bot_y + vert_shift
+    top_c = collar_pt - u_down * (0.04 * target_height)
+    bot_c = t_hem_c + u_down * (0.04 * target_height)
     target_quad = np.array(
         [
             top_c - u_right * top_half,
@@ -362,10 +380,6 @@ def compute_garment_alignment(
         ],
         dtype=np.float32,
     )
-
-    center = 0.5 * (collar_pt + t_hem_c)
-    scale_x = target_width / max(1.0, gw)
-    scale_y = target_height / max(1.0, gh)
 
     return GarmentAlignment(
         valid=True,
@@ -408,15 +422,17 @@ class GarmentAligner:
         clothing_type: str | None = None,
         landmarks_normalized: bool = False,
         apply_smoothing: bool | None = None,
+        config: TryOnConfig | None = None,
     ) -> GarmentAlignment:
         """Align garment and optionally smooth target control points temporally."""
+        active_cfg = config if config is not None else self.config
         alignment = compute_garment_alignment(
             garment=garment,
             landmarks=landmarks,
             frame_shape=frame_shape,
             person_mask=person_mask,
             clothing_type=clothing_type,
-            config=self.config,
+            config=active_cfg,
             landmarks_normalized=landmarks_normalized,
         )
         if not alignment.valid:
@@ -424,16 +440,18 @@ class GarmentAligner:
             return alignment
 
         use_smooth = (
-            self.config.enable_temporal_smoothing
+            active_cfg.enable_temporal_smoothing
             if apply_smoothing is None
             else bool(apply_smoothing)
         )
-        garment_key = f"{garment.source_path}:{garment.width}x{garment.height}:{clothing_type}"
+        frame_h, frame_w = int(frame_shape[0]), int(frame_shape[1])
+        garment_id = garment.source_path if garment.source_path is not None else f"mem:{id(garment)}"
+        garment_key = f"{garment_id}:{garment.width}x{garment.height}:{clothing_type}:{frame_h}x{frame_w}"
         if garment_key != self._prev_garment_key:
             self.reset()
             self._prev_garment_key = garment_key
 
-        alpha = float(self.config.alignment_smoothing_alpha)
+        alpha = float(active_cfg.alignment_smoothing_alpha)
         if (
             use_smooth
             and alpha < 1.0

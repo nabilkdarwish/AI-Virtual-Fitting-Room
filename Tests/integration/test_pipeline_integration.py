@@ -140,3 +140,74 @@ def test_live_webcam_bgr_flow_and_apply_tryon_helper() -> None:
     )
     assert isinstance(dressed, np.ndarray)
     assert dressed.shape == frame_rgb.shape
+
+
+def test_atomic_config_update_and_concurrent_multi_session_safety() -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    import pytest
+
+    frame_rgb, landmarks = _make_person_frame(h=480, w=640)
+    garment_rgb = _make_catalog_shirt()
+
+    engine = TryOnEngine(TryOnConfig(warping_method="tps", segmentation_method="otsu"))
+    try:
+        # Invalid update must fail atomically without corrupting valid engine config
+        with pytest.raises(ValueError):
+            engine.update_config(warping_method="invalid_warp", fit_scale_multiplier=1.2)
+        assert engine.config.warping_method == "tps"
+        assert engine.config.fit_scale_multiplier == 1.0
+
+        # Simulate two users/tabs calling the shared engine concurrently with distinct configs
+        cfg_a = TryOnConfig(warping_method="tps", blend_mode="feathered", segmentation_method="otsu")
+        cfg_b = TryOnConfig(warping_method="affine", blend_mode="alpha", segmentation_method="otsu")
+
+        def run_session(cfg: TryOnConfig, n_runs: int) -> list[str]:
+            modes = []
+            for _ in range(n_runs):
+                r = engine.process_frame(
+                    frame=frame_rgb,
+                    garment=garment_rgb,
+                    external_landmarks=landmarks,
+                    config=cfg,
+                )
+                assert r.success
+                modes.append(r.mode_used)
+            return modes
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_a = pool.submit(run_session, cfg_a, 3)
+            f_b = pool.submit(run_session, cfg_b, 3)
+            modes_a = f_a.result()
+            modes_b = f_b.result()
+
+        assert all(m == "fast_warp_tps" for m in modes_a)
+        assert all(m == "fast_warp_affine" for m in modes_b)
+    finally:
+        engine.close()
+
+
+def test_edge_cases_grayscale_oversized_and_repeated_mode_switching() -> None:
+    frame_rgb, landmarks = _make_person_frame(h=480, w=640)
+    gray_frame = cv2.cvtColor(frame_rgb, cv2.COLOR_RGB2GRAY)
+    garment_rgb = _make_catalog_shirt()
+
+    engine = TryOnEngine(TryOnConfig(segmentation_method="otsu"))
+    try:
+        # 2D grayscale frame must be promoted safely without crashing
+        res_gray = engine.process_frame(gray_frame, garment_rgb, external_landmarks=landmarks)
+        assert res_gray.success
+        assert res_gray.final_frame.shape == (480, 640, 3)
+
+        # Repeated live -> static -> live -> closed transitions must stay clean
+        bgr = cv2.cvtColor(frame_rgb, cv2.COLOR_RGB2BGR)
+        r_live = engine.process_bgr_frame(bgr, garment_rgb, is_live_video=True)
+        r_static = engine.process_frame(frame_rgb, garment_rgb, external_landmarks=landmarks, is_live_video=False)
+        assert r_live.final_frame.shape == (480, 640, 3)
+        assert r_static.success
+
+        # Oversized 2400x1600 photo should cap cleanly to max_side=1920
+        huge = cv2.resize(frame_rgb, (2400, 1600))
+        r_huge = engine.process_frame(huge, garment_rgb, is_live_video=False)
+        assert max(r_huge.final_frame.shape[:2]) == 1920
+    finally:
+        engine.close()

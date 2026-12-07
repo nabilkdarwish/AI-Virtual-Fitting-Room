@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import streamlit as st
-from PIL import Image
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -19,7 +21,7 @@ if str(TRYON_DIR) not in sys.path:
     sys.path.insert(0, str(TRYON_DIR))
 
 from tryon_config import TryOnConfig  # noqa: E402
-from tryon_engine import TryOnEngine  # noqa: E402
+from tryon_engine import TryOnEngine, TryOnResult  # noqa: E402
 
 
 CATALOG_FILE = PROJECT_ROOT / "Dataset" / "Catalog" / "catalog_metadata.json"
@@ -39,7 +41,7 @@ def load_catalog() -> list[dict[str, Any]]:
 
 @st.cache_resource(show_spinner=False)
 def get_tryon_engine() -> TryOnEngine:
-    """Create and cache a single integrated TryOnEngine instance (Modules 01 + 02 + 03 + 04)."""
+    """Create and cache a single thread-safe TryOnEngine instance (Modules 01 + 02 + 03 + 04)."""
     return TryOnEngine(config=TryOnConfig())
 
 
@@ -69,6 +71,33 @@ def show_garment_image(item: dict[str, Any], *, width: str = "stretch") -> None:
         st.caption("Product image not found in Dataset/Catalog.")
 
 
+def _decode_uploaded_image(
+    uploaded_file: Any,
+    *,
+    keep_alpha: bool = False,
+) -> tuple[np.ndarray | None, str | None, str | None]:
+    """
+    Safely decode a Streamlit UploadedFile / camera_input into a uint8 numpy array.
+
+    Applies EXIF orientation transposition, handles repeated reruns via `getvalue()`,
+    and returns `(image_array, sha256_hex, error_message)`.
+    """
+    if uploaded_file is None:
+        return None, None, None
+    try:
+        raw_bytes = uploaded_file.getvalue()
+        if not raw_bytes:
+            return None, None, "Uploaded file is empty."
+        digest = hashlib.sha256(raw_bytes).hexdigest()[:16]
+        with Image.open(io.BytesIO(raw_bytes)) as raw_pil:
+            pil_img = ImageOps.exif_transpose(raw_pil)
+            mode = "RGBA" if (keep_alpha and "A" in pil_img.getbands()) else "RGB"
+            arr = np.array(pil_img.convert(mode), dtype=np.uint8)
+        return arr, digest, None
+    except (UnidentifiedImageError, OSError, ValueError) as exc:
+        return None, None, f"Could not read image file: {exc}"
+
+
 def _rgb_to_png_bytes(rgb: np.ndarray) -> bytes:
     buf = io.BytesIO()
     Image.fromarray(rgb).save(buf, format="PNG")
@@ -89,7 +118,10 @@ catalog_by_id = {str(item.get("product_id")): item for item in catalog}
 st.session_state.setdefault("selected_product_id", "")
 st.session_state.setdefault("confirmed_product_id", "")
 st.session_state.setdefault("catalog_page", 0)
+st.session_state.setdefault("filter_signature", ())
 st.session_state.setdefault("live_mirror_running", False)
+st.session_state.setdefault("cached_tryon_key", None)
+st.session_state.setdefault("cached_tryon_result", None)
 
 st.title("🪞 AI-Powered Virtual Fitting Room")
 st.caption(
@@ -118,6 +150,12 @@ with st.sidebar:
     selected_color = st.selectbox("Color", ["All colors", *colors])
     search_text = st.text_input("Search by product name or ID")
 
+    # Reset pagination cleanly whenever the user changes any filter
+    current_filter_sig = (selected_category, selected_type, selected_color, search_text.strip())
+    if current_filter_sig != st.session_state.filter_signature:
+        st.session_state.filter_signature = current_filter_sig
+        st.session_state.catalog_page = 0
+
     st.divider()
     st.subheader("Try-On Engine Settings")
     warping_method = st.selectbox(
@@ -133,16 +171,22 @@ with st.sidebar:
     )
     enable_lighting = st.checkbox("Match room lighting", value=True)
     enable_shading = st.checkbox("3D torso shading", value=True)
+    fast_live_seg = st.checkbox(
+        "Fast Live Segmentation",
+        value=True,
+        help="Uses MediaPipe Binary segmentation during Live Mirror for higher FPS on CPU.",
+    )
     show_pipeline_stages = st.checkbox("Show pipeline stages (Debug)", value=False)
 
-    engine.update_config(
+    # Isolated per-session config (never mutates shared engine across browser tabs)
+    session_config = TryOnConfig(
         warping_method=warping_method,
         blend_mode=blend_mode,
         fit_scale_multiplier=fit_scale,
         vertical_offset_ratio=vertical_offset,
         enable_lighting_match=enable_lighting,
         enable_body_shading=enable_shading,
-    )
+    ).validate()
 
     st.divider()
     st.subheader("Selected garment")
@@ -153,25 +197,34 @@ with st.sidebar:
         key="custom_garment_uploader",
     )
 
-    active_garment_source: Path | Image.Image | None = None
+    active_garment_source: Path | np.ndarray | None = None
+    active_garment_key: str = ""
     active_garment_type = "Tops"
     active_garment_label = ""
 
     if custom_garment_file is not None:
-        active_garment_source = Image.open(custom_garment_file)
-        active_garment_type = "Tops"
-        active_garment_label = custom_garment_file.name
-        st.image(active_garment_source, caption=active_garment_label, use_container_width=True)
+        g_arr, g_hash, g_err = _decode_uploaded_image(custom_garment_file, keep_alpha=True)
+        if g_err:
+            st.error(g_err)
+        elif g_arr is not None:
+            active_garment_source = g_arr
+            active_garment_key = f"upload:{g_hash}"
+            active_garment_type = "Tops"
+            active_garment_label = custom_garment_file.name
+            st.image(g_arr, caption=active_garment_label, use_container_width=True)
     elif selected_item:
         show_garment_image(selected_item)
         active_garment_label = display_name(selected_item)
         active_garment_type = str(selected_item.get("clothing_type") or "Tops")
         active_garment_source = image_for(selected_item)
+        active_garment_key = f"catalog:{selected_item.get('product_id')}:{active_garment_type}"
         st.write(active_garment_label)
         st.caption(f"Product ID: {selected_item.get('product_id', '—')} · {active_garment_type}")
         if st.button("Clear selection", use_container_width=True):
             st.session_state.selected_product_id = ""
             st.session_state.confirmed_product_id = ""
+            st.session_state.cached_tryon_key = None
+            st.session_state.cached_tryon_result = None
             st.rerun()
     else:
         st.caption("Choose an item from the catalog or upload a garment image.")
@@ -193,12 +246,21 @@ with left:
         label_visibility="collapsed",
     )
 
+    # Stop live mirror automatically if user switches back to photo/upload mode
+    if image_source != "Live Mirror (Webcam)" and st.session_state.live_mirror_running:
+        st.session_state.live_mirror_running = False
+        engine.reset_session()
+
     person_rgb: np.ndarray | None = None
+    person_hash: str | None = None
     if image_source == "Take a photo":
         cam_file = st.camera_input("Take a photo")
         if cam_file is not None:
-            person_rgb = np.array(Image.open(cam_file).convert("RGB"), dtype=np.uint8)
-            st.image(person_rgb, caption="Captured photo", use_container_width=True)
+            person_rgb, person_hash, p_err = _decode_uploaded_image(cam_file, keep_alpha=False)
+            if p_err:
+                st.error(p_err)
+            elif person_rgb is not None:
+                st.image(person_rgb, caption="Captured photo", use_container_width=True)
         else:
             st.info("Take a photo with your laptop camera to start.")
     elif image_source == "Upload an image":
@@ -207,8 +269,11 @@ with left:
             type=["jpg", "jpeg", "png"],
         )
         if uploaded is not None:
-            person_rgb = np.array(Image.open(uploaded).convert("RGB"), dtype=np.uint8)
-            st.image(person_rgb, caption="Uploaded photo", use_container_width=True)
+            person_rgb, person_hash, p_err = _decode_uploaded_image(uploaded, keep_alpha=False)
+            if p_err:
+                st.error(p_err)
+            elif person_rgb is not None:
+                st.image(person_rgb, caption="Uploaded photo", use_container_width=True)
         else:
             st.info("Upload a front-facing photo to try on clothes.")
     else:
@@ -234,6 +299,13 @@ with right:
             frame_placeholder = st.empty()
             metrics_placeholder = st.empty()
             try:
+                # Pre-load & cut out the garment ONCE before the webcam loop (critical for FPS)
+                prepared_garment = engine.garment_loader.load(
+                    active_garment_source,
+                    clothing_type=active_garment_type,
+                    config=session_config,
+                )
+                live_seg_method = "mediapipe_binary" if fast_live_seg else None
                 with engine.open_laptop_camera(camera_index=0) as cam:
                     while st.session_state.live_mirror_running:
                         ok, bgr_frame = cam.read_frame()
@@ -242,13 +314,16 @@ with right:
                                 st.error("Laptop camera stream disconnected.")
                                 st.session_state.live_mirror_running = False
                                 break
+                            time.sleep(0.01)
                             continue
                         res = engine.process_bgr_frame(
                             frame_bgr=bgr_frame,
-                            garment=active_garment_source,
+                            garment=prepared_garment,
                             clothing_type=active_garment_type,
                             is_live_video=True,
                             return_intermediates=False,
+                            config=session_config,
+                            segmentation_method=live_seg_method,
                         )
                         frame_placeholder.image(
                             res.final_frame,
@@ -263,17 +338,34 @@ with right:
                 st.error(f"Unable to open laptop webcam: {exc}")
                 st.session_state.live_mirror_running = False
         else:
-            st.info("Click **Start Live Mirror** on the left to stream your webcam with virtual try-on.")
+            st.info(
+                "Click **Start Live Mirror** on the left to stream your webcam with virtual try-on."
+            )
     else:
         if person_rgb is not None and active_garment_source is not None:
-            with st.spinner("Running CV → Image Processing → Virtual Try-On pipeline..."):
-                result = engine.process_frame(
-                    frame=person_rgb,
-                    garment=active_garment_source,
-                    clothing_type=active_garment_type,
-                    is_live_video=False,
-                    return_intermediates=show_pipeline_stages,
-                )
+            run_cache_key = (
+                person_hash,
+                active_garment_key,
+                json.dumps(session_config.to_dict(), sort_keys=True),
+                show_pipeline_stages,
+            )
+            if (
+                st.session_state.cached_tryon_key == run_cache_key
+                and isinstance(st.session_state.cached_tryon_result, TryOnResult)
+            ):
+                result: TryOnResult = st.session_state.cached_tryon_result
+            else:
+                with st.spinner("Running CV → Image Processing → Virtual Try-On pipeline..."):
+                    result = engine.process_frame(
+                        frame=person_rgb,
+                        garment=active_garment_source,
+                        clothing_type=active_garment_type,
+                        is_live_video=False,
+                        return_intermediates=show_pipeline_stages,
+                        config=session_config,
+                    )
+                st.session_state.cached_tryon_key = run_cache_key
+                st.session_state.cached_tryon_result = result
 
             if result.success:
                 st.image(
@@ -310,10 +402,16 @@ with right:
                     ]
                     for col, (key, title) in zip(stage_cols, stage_specs):
                         if key in result.intermediates:
-                            col.image(result.intermediates[key], caption=title, use_container_width=True)
+                            col.image(
+                                result.intermediates[key],
+                                caption=title,
+                                use_container_width=True,
+                            )
                     st.json(result.timings_ms)
         elif active_garment_source is None:
-            st.info("Choose a garment from the catalog below (or upload a garment image in the sidebar).")
+            st.info(
+                "Choose a garment from the catalog below (or upload a garment image in the sidebar)."
+            )
         else:
             st.info("Take or upload a photo on the left to generate the virtual try-on result.")
 
@@ -321,7 +419,10 @@ st.divider()
 st.subheader("Clothing catalog")
 
 if not catalog:
-    st.warning("Catalog metadata not found (`Dataset/Catalog/catalog_metadata.json`). You can still upload a custom garment in the sidebar.")
+    st.warning(
+        "Catalog metadata not found (`Dataset/Catalog/catalog_metadata.json`). "
+        "You can still upload a custom garment in the sidebar."
+    )
 else:
     filtered_items = []
     normalized_search = search_text.strip().casefold()

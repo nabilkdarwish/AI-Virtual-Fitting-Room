@@ -9,7 +9,7 @@ from typing import Any
 
 import cv2
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 
 try:
     from .tryon_config import DEFAULT_TRYON_CONFIG, TryOnConfig
@@ -165,6 +165,23 @@ def _refine_with_grabcut(
     return fg
 
 
+def _decontaminate_border_colors(rgb: np.ndarray, core_mask: np.ndarray) -> np.ndarray:
+    """
+    Extend interior garment colors into transparent/background border pixels via nearest-neighbor
+    distance transform so bilinear warping never blends studio white or black RGB into edges.
+    """
+    rgb_clean = rgb.copy()
+    bg_region = (core_mask == 0).astype(np.uint8)
+    if np.any(bg_region) and np.any(core_mask > 0):
+        _, labels = cv2.distanceTransformWithLabels(
+            bg_region, cv2.DIST_L2, 3, labelType=cv2.DIST_LABEL_PIXEL
+        )
+        fg_ys, fg_xs = np.where(core_mask > 0)
+        idx = np.clip(labels - 1, 0, len(fg_ys) - 1)
+        rgb_clean[bg_region > 0] = rgb[fg_ys[idx[bg_region > 0]], fg_xs[idx[bg_region > 0]]]
+    return rgb_clean
+
+
 def remove_garment_background(
     image: np.ndarray,
     config: TryOnConfig = DEFAULT_TRYON_CONFIG,
@@ -174,13 +191,15 @@ def remove_garment_background(
 
     Preserves existing alpha channels whenever a transparent PNG garment is provided.
     """
+    if image.ndim == 2:
+        image = np.stack([image, image, image], axis=-1)
     if image.ndim != 3 or image.shape[2] not in (3, 4):
         raise ValueError(f"Garment image must have shape (H, W, 3) or (H, W, 4), got {image.shape}.")
 
     img_u8 = np.clip(image, 0, 255).astype(np.uint8) if image.dtype != np.uint8 else image
     method = config.bg_removal_method.lower()
 
-    # 1. If RGBA already has meaningful transparency, trust it directly
+    # 1. If RGBA already has meaningful transparency, trust it and decontaminate transparent RGB
     if img_u8.shape[2] == 4:
         rgb = img_u8[:, :, :3].copy()
         raw_alpha = img_u8[:, :, 3]
@@ -188,7 +207,8 @@ def remove_garment_background(
         if method == "alpha_only" or transparent_ratio >= 0.02:
             alpha = (raw_alpha.astype(np.float32) / 255.0).clip(0.0, 1.0)
             mask = (raw_alpha >= 128).astype(np.uint8) * 255
-            return rgb, alpha, mask, "alpha_channel"
+            rgb_clean = _decontaminate_border_colors(rgb, mask) if np.any(mask > 0) else rgb
+            return rgb_clean, alpha, mask, "alpha_channel"
     else:
         rgb = img_u8.copy()
 
@@ -235,21 +255,7 @@ def remove_garment_background(
         if float(alpha.max()) < 0.1:
             alpha = fg_mask.astype(np.float32) / 255.0
 
-    # Background color decontamination: extend true interior garment colors into the border
-    # region so bilinear warping (`cv2.remap`) never blends white studio background into edges.
-    rgb_clean = rgb.copy()
-    bg_region = (core_mask == 0).astype(np.uint8)
-    if np.any(bg_region) and np.any(core_mask > 0):
-        # Compute nearest foreground pixel for every background pixel via distanceTransform labels
-        _, labels = cv2.distanceTransformWithLabels(
-            bg_region, cv2.DIST_L2, 3, labelType=cv2.DIST_LABEL_PIXEL
-        )
-        fg_ys, fg_xs = np.where(core_mask > 0)
-        # Labels are 1-indexed into foreground coordinates in row-major order
-        max_idx = len(fg_ys) - 1
-        idx = np.clip(labels - 1, 0, max_idx)
-        rgb_clean[bg_region > 0] = rgb[fg_ys[idx[bg_region > 0]], fg_xs[idx[bg_region > 0]]]
-
+    rgb_clean = _decontaminate_border_colors(rgb, core_mask)
     return rgb_clean, alpha, fg_mask, used_method
 
 
@@ -383,11 +389,11 @@ def load_garment_from_array(
 
 
 class GarmentLoader:
-    """Stateful garment loader with LRU caching for real-time virtual mirror execution."""
+    """Stateful garment loader with stat-aware LRU caching for real-time virtual mirror execution."""
 
     def __init__(self, config: TryOnConfig = DEFAULT_TRYON_CONFIG) -> None:
         self.config = config.validate()
-        self._cache: OrderedDict[tuple[str, str], LoadedGarment] = OrderedDict()
+        self._cache: OrderedDict[tuple[Any, ...], LoadedGarment] = OrderedDict()
 
     def clear_cache(self) -> None:
         self._cache.clear()
@@ -396,8 +402,10 @@ class GarmentLoader:
         self,
         garment: str | Path | Image.Image | np.ndarray | LoadedGarment,
         clothing_type: str = "Tops",
+        config: TryOnConfig | None = None,
     ) -> LoadedGarment:
         """Load a garment from file path, PIL Image, numpy array, or existing `LoadedGarment`."""
+        active_cfg = config if config is not None else self.config
         if isinstance(garment, LoadedGarment):
             return garment
 
@@ -406,12 +414,21 @@ class GarmentLoader:
             if not path.is_file():
                 raise FileNotFoundError(f"Garment image not found: {path}")
 
-            cache_key = (str(path), clothing_type)
+            st_info = path.stat()
+            cache_key = (
+                str(path),
+                st_info.st_mtime_ns,
+                st_info.st_size,
+                clothing_type,
+                active_cfg.bg_removal_method,
+                active_cfg.bg_lab_distance_threshold,
+            )
             if cache_key in self._cache:
                 self._cache.move_to_end(cache_key)
                 return self._cache[cache_key]
 
-            with Image.open(path) as pil_img:
+            with Image.open(path) as raw_pil:
+                pil_img = ImageOps.exif_transpose(raw_pil)
                 # Preserve alpha if present, otherwise load as RGB
                 if pil_img.mode in ("RGBA", "LA") or (
                     pil_img.mode == "P" and "transparency" in pil_img.info
@@ -423,21 +440,22 @@ class GarmentLoader:
             loaded = load_garment_from_array(
                 arr,
                 clothing_type=clothing_type,
-                config=self.config,
+                config=active_cfg,
                 source_path=str(path),
             )
             self._cache[cache_key] = loaded
-            while len(self._cache) > self.config.garment_cache_size:
+            while len(self._cache) > active_cfg.garment_cache_size:
                 self._cache.popitem(last=False)
             return loaded
 
         if isinstance(garment, Image.Image):
-            mode = "RGBA" if "A" in garment.getbands() else "RGB"
-            arr = np.array(garment.convert(mode), dtype=np.uint8)
-            return load_garment_from_array(arr, clothing_type=clothing_type, config=self.config)
+            pil_img = ImageOps.exif_transpose(garment)
+            mode = "RGBA" if "A" in pil_img.getbands() else "RGB"
+            arr = np.array(pil_img.convert(mode), dtype=np.uint8)
+            return load_garment_from_array(arr, clothing_type=clothing_type, config=active_cfg)
 
         if isinstance(garment, np.ndarray):
-            return load_garment_from_array(garment, clothing_type=clothing_type, config=self.config)
+            return load_garment_from_array(garment, clothing_type=clothing_type, config=active_cfg)
 
         raise TypeError(f"Unsupported garment input type: {type(garment).__name__}")
 

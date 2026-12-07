@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 import cv2
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps
 
 try:
     from .compositor import CompositeResult, GarmentCompositor, restore_to_original_frame
@@ -360,6 +361,7 @@ class _ImageProcessingBridge:
             except Exception:
                 pass
             self.pipeline = None
+        self.available = False
 
 
 class _AIModelBridge:
@@ -470,15 +472,34 @@ def _draw_pose_overlay(
     return vis
 
 
-def _ensure_rgb_uint8(frame: np.ndarray | Image.Image) -> np.ndarray:
+def _ensure_rgb_uint8(
+    frame: np.ndarray | Image.Image,
+    max_side: int | None = 1920,
+) -> np.ndarray:
     if isinstance(frame, Image.Image):
-        return np.array(frame.convert("RGB"), dtype=np.uint8)
-    if not isinstance(frame, np.ndarray):
+        rgb = np.array(ImageOps.exif_transpose(frame).convert("RGB"), dtype=np.uint8)
+    elif isinstance(frame, np.ndarray):
+        if frame.ndim == 2:
+            rgb = np.stack([frame, frame, frame], axis=-1)
+        elif frame.ndim == 3 and frame.shape[2] in (3, 4):
+            rgb = frame[:, :, :3]
+        else:
+            raise ValueError(
+                f"Expected frame shape (H, W), (H, W, 3), or (H, W, 4), got {frame.shape}"
+            )
+        rgb = np.clip(rgb, 0, 255).astype(np.uint8) if rgb.dtype != np.uint8 else rgb
+    else:
         raise TypeError(f"Expected frame as numpy.ndarray or PIL.Image, got {type(frame).__name__}")
-    if frame.ndim != 3 or frame.shape[2] not in (3, 4):
-        raise ValueError(f"Expected frame shape (H, W, 3) or (H, W, 4), got {frame.shape}")
-    rgb = frame[:, :, :3]
-    return np.clip(rgb, 0, 255).astype(np.uint8) if rgb.dtype != np.uint8 else rgb
+
+    if max_side is not None and max(rgb.shape[0], rgb.shape[1]) > max_side:
+        h, w = rgb.shape[:2]
+        scale = float(max_side) / float(max(h, w))
+        rgb = cv2.resize(
+            rgb,
+            (max(1, int(round(w * scale))), max(1, int(round(h * scale)))),
+            interpolation=cv2.INTER_AREA,
+        )
+    return np.ascontiguousarray(rgb)
 
 
 class TryOnEngine:
@@ -494,6 +515,8 @@ class TryOnEngine:
 
     def __init__(self, config: TryOnConfig | None = None) -> None:
         self.config = (config or TryOnConfig()).validate()
+        self._lock = threading.RLock()
+        self._last_was_live: bool = False
         self.garment_loader = GarmentLoader(config=self.config)
         self.garment_aligner = GarmentAligner(config=self.config)
         self.garment_warper = GarmentWarper(config=self.config)
@@ -505,17 +528,24 @@ class TryOnEngine:
         self.ai_bridge = _AIModelBridge()
 
     def update_config(self, **kwargs: Any) -> TryOnConfig:
-        """Update runtime parameters (e.g. warping_method, fit_scale_multiplier) safely."""
-        for key, value in kwargs.items():
-            if hasattr(self.config, key):
-                setattr(self.config, key, value)
-        self.config.validate()
-        return self.config
+        """Atomically validate and apply runtime parameter updates (rolls back on invalid values)."""
+        with self._lock:
+            candidate_dict = asdict(self.config)
+            for key, value in kwargs.items():
+                if key not in candidate_dict:
+                    raise KeyError(f"Unknown TryOnConfig field: '{key}'")
+                candidate_dict[key] = value
+            validated = TryOnConfig(**candidate_dict).validate()
+            for key in kwargs:
+                setattr(self.config, key, getattr(validated, key))
+            return self.config
 
     def reset_session(self) -> None:
         """Reset all temporal smoothers and body tracking state between sessions/photos."""
-        self.cv_bridge.reset_temporal_state()
-        self.garment_aligner.reset()
+        with self._lock:
+            self.cv_bridge.reset_temporal_state()
+            self.garment_aligner.reset()
+            self._last_was_live = False
 
     def get_module_status(self) -> dict[str, dict[str, Any]]:
         """Report live integration readiness of all project modules."""
@@ -572,9 +602,12 @@ class TryOnEngine:
         mirror_flip: bool | None = None,
         is_live_video: bool = True,
         return_intermediates: bool = False,
+        config: TryOnConfig | None = None,
+        segmentation_method: str | None = None,
     ) -> TryOnResult:
         """Convenience entrypoint for raw OpenCV BGR webcam frames (flips + converts to RGB)."""
-        do_flip = self.config.mirror_webcam_frames if mirror_flip is None else bool(mirror_flip)
+        active_cfg = config.validate() if config is not None else self.config
+        do_flip = active_cfg.mirror_webcam_frames if mirror_flip is None else bool(mirror_flip)
         working = cv2.flip(frame_bgr, 1) if do_flip else frame_bgr
         rgb = cv2.cvtColor(working, cv2.COLOR_BGR2RGB)
         return self.process_frame(
@@ -583,6 +616,8 @@ class TryOnEngine:
             clothing_type=clothing_type,
             is_live_video=is_live_video,
             return_intermediates=return_intermediates,
+            config=active_cfg,
+            segmentation_method=segmentation_method,
         )
 
     def process_frame(
@@ -596,154 +631,217 @@ class TryOnEngine:
         warping_method: str | None = None,
         is_live_video: bool = False,
         return_intermediates: bool = False,
+        config: TryOnConfig | None = None,
+        segmentation_method: str | None = None,
     ) -> TryOnResult:
         """
         Execute the full Virtual Try-On pipeline on an RGB frame and target garment.
 
-        Flow:
-        1. Load & cut out garment (`garment_loader.py`)
-        2. Detect body pose & landmarks (`01_Computer_Vision` or external landmarks)
-        3. Segment person, body parts & preserve mask (`02_Image_Processing`)
-        4. Optionally run generative AI VTON if requested and `03_AI_Models` is available
-        5. Align garment to torso landmarks (`garment_alignment.py`)
-        6. Warp garment (`garment_warping.py` — TPS / Perspective / Affine)
-        7. Match room illumination & apply 3D shading (`rendering.py`)
-        8. Composite with head/hand occlusion preservation & restore native resolution (`compositor.py`)
+        Thread-safe via internal RLock and supports isolated per-call `config` overrides
+        so multiple Streamlit tabs / sessions can share one cached engine safely.
         """
-        t_total = time.perf_counter()
-        timings: dict[str, float] = {}
-        intermediates: dict[str, np.ndarray] = {}
+        with self._lock:
+            t_total = time.perf_counter()
+            timings: dict[str, float] = {}
+            intermediates: dict[str, np.ndarray] = {}
 
-        original_rgb = _ensure_rgb_uint8(frame)
-        active_mode = (mode or self.config.engine_mode).lower()
-        active_warp = (warping_method or self.config.warping_method).lower()
+            active_cfg = config.validate() if config is not None else self.config
+            # Prevent temporal live-video state from leaking into static photo runs and vice versa
+            if is_live_video != self._last_was_live:
+                self.cv_bridge.reset_temporal_state()
+                self.garment_aligner.reset()
+                self._last_was_live = bool(is_live_video)
 
-        # 1. Load & segment garment
-        t0 = time.perf_counter()
-        loaded_garment = self.garment_loader.load(garment, clothing_type=clothing_type)
-        timings["garment_load_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
-        if return_intermediates:
-            intermediates["garment_cutout"] = loaded_garment.rgba
+            original_rgb = _ensure_rgb_uint8(frame)
+            active_mode = (mode or active_cfg.engine_mode).lower()
+            active_warp = (warping_method or active_cfg.warping_method).lower()
+            active_seg = segmentation_method or active_cfg.segmentation_method
 
-        # 2. Pose estimation (Module 01)
-        t0 = time.perf_counter()
-        if external_landmarks is not None:
-            raw_landmarks = external_landmarks
-            pose_source = "external"
-            det_status = "OK"
-            track_status = "EXTERNAL"
-        else:
-            raw_landmarks, pose_source, det_status, track_status = self.cv_bridge.estimate_pose(
-                original_rgb,
-                smooth=is_live_video,
-            )
-        timings["pose_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
-
-        # 3. Image Processing: preprocessing, human/clothing segmentation & preserve mask (Module 02)
-        t0 = time.perf_counter()
-        ip_out: dict[str, Any] | None = None
-        if self.config.enable_image_processing and self.ip_bridge.available:
-            ip_out = self.ip_bridge.process(
-                original_rgb,
-                landmarks=raw_landmarks if raw_landmarks else None,
-                keypoints_normalized=landmarks_normalized,
-            )
-        timings["image_processing_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
-
-        if ip_out is not None:
-            work_rgb = ip_out["processed_frame"]
-            person_mask = ip_out["person_mask"]
-            preserve_mask = ip_out["preserve_mask"]
-            agnostic_mask = ip_out["agnostic_mask"]
-            agnostic_image = ip_out["clothing_agnostic_image"]
-            work_landmarks = ip_out["keypoints_resized"]
-            transform_info = ip_out["transform_info"]
-            seg_method = str(ip_out.get("segmentation_method", "02_Image_Processing"))
-        else:
-            work_rgb = original_rgb
-            person_mask = None
-            preserve_mask = None
-            agnostic_mask = None
-            agnostic_image = None
-            work_landmarks = raw_landmarks
-            transform_info = None
-            seg_method = "disabled"
-
-        if return_intermediates:
-            if person_mask is not None:
-                intermediates["person_mask"] = person_mask
-            if preserve_mask is not None:
-                intermediates["preserve_mask"] = preserve_mask
-            if agnostic_image is not None:
-                intermediates["agnostic_image"] = agnostic_image
-
-        # 4. Optional Generative AI path (Module 03 — Mohamed Alaa)
-        if (
-            active_mode == "ai_enhanced"
-            and self.ai_bridge.available
-            and agnostic_image is not None
-            and agnostic_mask is not None
-        ):
+            # 1. Load & segment garment
             t0 = time.perf_counter()
-            ai_rgb = self.ai_bridge.infer(
-                agnostic_image=agnostic_image,
-                garment_rgb=loaded_garment.rgb,
-                agnostic_mask=agnostic_mask,
-                person_rgb=work_rgb,
+            loaded_garment = self.garment_loader.load(
+                garment, clothing_type=clothing_type, config=active_cfg
             )
-            timings["ai_inference_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
-            if ai_rgb is not None:
-                final_ai = ai_rgb
-                if self.config.restore_original_resolution and transform_info is not None:
-                    full_alpha = (agnostic_mask >= 128).astype(np.float32)
-                    final_ai = restore_to_original_frame(
-                        original_rgb=original_rgb,
-                        composited_processed_rgb=ai_rgb,
-                        effective_alpha_processed=full_alpha,
-                        transform_info=transform_info,
+            timings["garment_load_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+            if return_intermediates:
+                intermediates["garment_cutout"] = loaded_garment.rgba
+
+            # 2. Pose estimation (Module 01)
+            t0 = time.perf_counter()
+            if external_landmarks is not None:
+                raw_landmarks = external_landmarks
+                pose_source = "external"
+                det_status = "OK"
+                track_status = "EXTERNAL"
+            else:
+                raw_landmarks, pose_source, det_status, track_status = self.cv_bridge.estimate_pose(
+                    original_rgb,
+                    smooth=is_live_video,
+                )
+            timings["pose_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+
+            # 3. Image Processing: preprocessing, human/clothing segmentation & preserve mask (Module 02)
+            t0 = time.perf_counter()
+            ip_out: dict[str, Any] | None = None
+            if active_cfg.enable_image_processing and self.ip_bridge.available:
+                ip_out = self.ip_bridge.process(
+                    original_rgb,
+                    landmarks=raw_landmarks if raw_landmarks else None,
+                    keypoints_normalized=landmarks_normalized,
+                    segmentation_method=active_seg,
+                )
+            timings["image_processing_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+
+            if ip_out is not None:
+                work_rgb = ip_out["processed_frame"]
+                person_mask = ip_out["person_mask"]
+                preserve_mask = ip_out["preserve_mask"]
+                agnostic_mask = ip_out["agnostic_mask"]
+                agnostic_image = ip_out["clothing_agnostic_image"]
+                work_landmarks = ip_out["keypoints_resized"]
+                transform_info = ip_out["transform_info"]
+                seg_method = str(ip_out.get("segmentation_method", "02_Image_Processing"))
+            else:
+                work_rgb = original_rgb
+                person_mask = None
+                preserve_mask = None
+                agnostic_mask = None
+                agnostic_image = None
+                work_landmarks = raw_landmarks
+                transform_info = None
+                seg_method = "disabled"
+
+            if return_intermediates:
+                if person_mask is not None:
+                    intermediates["person_mask"] = person_mask
+                if preserve_mask is not None:
+                    intermediates["preserve_mask"] = preserve_mask
+                if agnostic_image is not None:
+                    intermediates["agnostic_image"] = agnostic_image
+
+            # 4. Optional Generative AI path (Module 03 — Mohamed Alaa)
+            if (
+                active_mode == "ai_enhanced"
+                and self.ai_bridge.available
+                and agnostic_image is not None
+                and agnostic_mask is not None
+            ):
+                t0 = time.perf_counter()
+                ai_rgb = self.ai_bridge.infer(
+                    agnostic_image=agnostic_image,
+                    garment_rgb=loaded_garment.rgb,
+                    agnostic_mask=agnostic_mask,
+                    person_rgb=work_rgb,
+                )
+                timings["ai_inference_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+                if ai_rgb is not None:
+                    final_ai = ai_rgb
+                    if active_cfg.restore_original_resolution and transform_info is not None:
+                        full_alpha = (agnostic_mask >= 128).astype(np.float32)
+                        final_ai = restore_to_original_frame(
+                            original_rgb=original_rgb,
+                            composited_processed_rgb=ai_rgb,
+                            effective_alpha_processed=full_alpha,
+                            transform_info=transform_info,
+                        )
+                    timings["total_ms"] = round((time.perf_counter() - t_total) * 1000.0, 2)
+                    return TryOnResult(
+                        final_frame=final_ai,
+                        success=True,
+                        status_message="AI Generative Try-On completed (03_AI_Models).",
+                        mode_used="ai_enhanced",
+                        pose_source=pose_source,
+                        segmentation_method=seg_method,
+                        tracking_status=track_status,
+                        detection_status=det_status,
+                        alignment_status="AI_DIRECT",
+                        timings_ms=timings,
+                        landmarks=work_landmarks,
+                        intermediates=intermediates,
                     )
+
+            # 5. Garment alignment (Module 04)
+            t0 = time.perf_counter()
+            alignment = self.garment_aligner.align(
+                garment=loaded_garment,
+                landmarks=work_landmarks,
+                frame_shape=work_rgb.shape,
+                person_mask=person_mask,
+                clothing_type=clothing_type,
+                landmarks_normalized=(landmarks_normalized and ip_out is None),
+                apply_smoothing=is_live_video,
+                config=active_cfg,
+            )
+            timings["alignment_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+
+            if return_intermediates:
+                intermediates["pose_overlay"] = _draw_pose_overlay(work_rgb, work_landmarks, alignment)
+
+            if not alignment.valid:
                 timings["total_ms"] = round((time.perf_counter() - t_total) * 1000.0, 2)
                 return TryOnResult(
-                    final_frame=final_ai,
-                    success=True,
-                    status_message="AI Generative Try-On completed (03_AI_Models).",
-                    mode_used="ai_enhanced",
+                    final_frame=original_rgb.copy(),
+                    success=False,
+                    status_message=(
+                        "Could not detect a clear upper-body silhouette or shoulders. "
+                        "Step back slightly so your shoulders are visible."
+                    ),
+                    mode_used="passthrough",
                     pose_source=pose_source,
                     segmentation_method=seg_method,
                     tracking_status=track_status,
                     detection_status=det_status,
-                    alignment_status="AI_DIRECT",
+                    alignment_status=alignment.status,
                     timings_ms=timings,
                     landmarks=work_landmarks,
                     intermediates=intermediates,
                 )
 
-        # 5. Garment alignment (Module 04)
-        t0 = time.perf_counter()
-        alignment = self.garment_aligner.align(
-            garment=loaded_garment,
-            landmarks=work_landmarks,
-            frame_shape=work_rgb.shape,
-            person_mask=person_mask,
-            clothing_type=clothing_type,
-            landmarks_normalized=(landmarks_normalized and ip_out is None),
-            apply_smoothing=is_live_video,
-        )
-        timings["alignment_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+            # 6. Geometric garment warping (Module 04)
+            t0 = time.perf_counter()
+            warped: WarpedGarment = self.garment_warper.warp(
+                garment=loaded_garment,
+                alignment=alignment,
+                output_shape=work_rgb.shape,
+                method=active_warp,
+                config=active_cfg,
+            )
+            timings["warping_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+            if return_intermediates:
+                intermediates["warped_garment"] = warped.rgba
 
-        if return_intermediates:
-            intermediates["pose_overlay"] = _draw_pose_overlay(work_rgb, work_landmarks, alignment)
+            # 7. Photometric rendering (Module 04)
+            t0 = time.perf_counter()
+            rendered: RenderedGarment = self.garment_renderer.render(
+                warped=warped,
+                person_rgb=work_rgb,
+                person_mask=person_mask,
+                config=active_cfg,
+            )
+            timings["rendering_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
 
-        if not alignment.valid:
+            # 8. Occlusion-aware compositing & full-resolution restoration (Module 04)
+            t0 = time.perf_counter()
+            composited: CompositeResult = self.garment_compositor.compose(
+                person_rgb=work_rgb,
+                rendered=rendered,
+                person_mask=person_mask,
+                preserve_mask=preserve_mask,
+                original_rgb=original_rgb,
+                transform_info=transform_info,
+                config=active_cfg,
+            )
+            timings["compositing_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
             timings["total_ms"] = round((time.perf_counter() - t_total) * 1000.0, 2)
+
             return TryOnResult(
-                final_frame=original_rgb.copy(),
-                success=False,
+                final_frame=composited.image,
+                success=True,
                 status_message=(
-                    "Could not detect a clear upper-body silhouette or shoulders. "
-                    "Step back slightly so your shoulders are visible."
+                    f"Virtual Try-On applied ({warped.method_used.upper()} warp, "
+                    f"{composited.blend_mode} blend, {timings['total_ms']:.1f} ms)."
                 ),
-                mode_used="passthrough",
+                mode_used=f"fast_warp_{warped.method_used}",
                 pose_source=pose_source,
                 segmentation_method=seg_method,
                 tracking_status=track_status,
@@ -754,66 +852,16 @@ class TryOnEngine:
                 intermediates=intermediates,
             )
 
-        # 6. Geometric garment warping (Module 04)
-        t0 = time.perf_counter()
-        warped: WarpedGarment = self.garment_warper.warp(
-            garment=loaded_garment,
-            alignment=alignment,
-            output_shape=work_rgb.shape,
-            method=active_warp,
-        )
-        timings["warping_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
-        if return_intermediates:
-            intermediates["warped_garment"] = warped.rgba
-
-        # 7. Photometric rendering (Module 04)
-        t0 = time.perf_counter()
-        rendered: RenderedGarment = self.garment_renderer.render(
-            warped=warped,
-            person_rgb=work_rgb,
-            person_mask=person_mask,
-        )
-        timings["rendering_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
-
-        # 8. Occlusion-aware compositing & full-resolution restoration (Module 04)
-        t0 = time.perf_counter()
-        composited: CompositeResult = self.garment_compositor.compose(
-            person_rgb=work_rgb,
-            rendered=rendered,
-            person_mask=person_mask,
-            preserve_mask=preserve_mask,
-            original_rgb=original_rgb,
-            transform_info=transform_info,
-        )
-        timings["compositing_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
-        timings["total_ms"] = round((time.perf_counter() - t_total) * 1000.0, 2)
-
-        return TryOnResult(
-            final_frame=composited.image,
-            success=True,
-            status_message=(
-                f"Virtual Try-On applied ({warped.method_used.upper()} warp, "
-                f"{composited.blend_mode} blend, {timings['total_ms']:.1f} ms)."
-            ),
-            mode_used=f"fast_warp_{warped.method_used}",
-            pose_source=pose_source,
-            segmentation_method=seg_method,
-            tracking_status=track_status,
-            detection_status=det_status,
-            alignment_status=alignment.status,
-            timings_ms=timings,
-            landmarks=work_landmarks,
-            intermediates=intermediates,
-        )
-
     def close(self) -> None:
         """Release camera/pose/segmentation resources cleanly."""
-        self.cv_bridge.close()
-        self.ip_bridge.close()
-        self.garment_loader.clear_cache()
+        with self._lock:
+            self.cv_bridge.close()
+            self.ip_bridge.close()
+            self.garment_loader.clear_cache()
 
 
 _DEFAULT_ENGINE: TryOnEngine | None = None
+_DEFAULT_ENGINE_LOCK = threading.Lock()
 
 
 def apply_tryon(
@@ -824,20 +872,23 @@ def apply_tryon(
     return_result: bool = False,
 ) -> np.ndarray | TryOnResult:
     """
-    Simple functional entry point for 05_Frontend_Backend (`app.py` / FastAPI).
+    Simple thread-safe functional entry point for 05_Frontend_Backend (`app.py` / FastAPI).
 
     By default returns the final dressed RGB numpy frame `(H, W, 3)` uint8.
     Set `return_result=True` to receive the full `TryOnResult` with timings & intermediates.
     """
     global _DEFAULT_ENGINE
-    if _DEFAULT_ENGINE is None or (config is not None and _DEFAULT_ENGINE.config != config):
-        if _DEFAULT_ENGINE is not None:
-            _DEFAULT_ENGINE.close()
-        _DEFAULT_ENGINE = TryOnEngine(config=config)
-    result = _DEFAULT_ENGINE.process_frame(
+    with _DEFAULT_ENGINE_LOCK:
+        if _DEFAULT_ENGINE is None:
+            _DEFAULT_ENGINE = TryOnEngine(config=DEFAULT_TRYON_CONFIG)
+        engine = _DEFAULT_ENGINE
+
+    active_cfg = config if config is not None else DEFAULT_TRYON_CONFIG
+    result = engine.process_frame(
         frame=frame,
         garment=garment_path,
         clothing_type=clothing_type,
+        config=active_cfg,
         return_intermediates=return_result,
     )
     return result if return_result else result.final_frame

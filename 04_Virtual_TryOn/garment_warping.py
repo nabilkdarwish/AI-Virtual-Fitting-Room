@@ -88,6 +88,9 @@ def _solve_tps_weights(
     except np.linalg.LinAlgError:
         sol, *_ = np.linalg.lstsq(L, rhs, rcond=None)
 
+    if not np.isfinite(sol).all() or float(np.max(np.abs(sol))) > 1e4:
+        raise ValueError("Ill-conditioned TPS linear system; falling back to perspective warp.")
+
     weights = sol[:n, :]  # (n, 2)
     affine_coeffs = sol[n:, :]  # (3, 2)
     src_stats = np.array([src_center[0], src_center[1], src_scale], dtype=np.float64)
@@ -123,13 +126,15 @@ def warp_garment_affine(
         return _empty_warped(frame_h, frame_w)
 
     mat = alignment.affine_matrix.astype(np.float32)
+    if not np.isfinite(mat).all():
+        return _empty_warped(frame_h, frame_w)
+
     warped_rgb = cv2.warpAffine(
         garment.rgb,
         mat,
         (frame_w, frame_h),
         flags=cv2.INTER_LINEAR,
-        borderMode=cv2.BORDER_CONSTANT,
-        borderValue=(0, 0, 0),
+        borderMode=cv2.BORDER_REPLICATE,
     )
     warped_alpha = cv2.warpAffine(
         garment.alpha.astype(np.float32),
@@ -140,6 +145,7 @@ def warp_garment_affine(
         borderValue=0.0,
     )
     warped_alpha = np.clip(warped_alpha, 0.0, 1.0).astype(np.float32)
+    warped_rgb = np.where(warped_alpha[:, :, None] > 1e-4, warped_rgb, 0).astype(np.uint8)
     mask = (warped_alpha >= 0.5).astype(np.uint8) * 255
     rgba = np.dstack([warped_rgb, np.clip(warped_alpha * 255.0, 0, 255).astype(np.uint8)])
     return WarpedGarment(
@@ -167,17 +173,28 @@ def warp_garment_perspective(
     ):
         return _empty_warped(frame_h, frame_w)
 
-    H = cv2.getPerspectiveTransform(
-        alignment.source_quad.astype(np.float32),
-        alignment.target_quad.astype(np.float32),
-    )
+    dst_quad = alignment.target_quad.astype(np.float32)
+    quad_area = float(cv2.contourArea(dst_quad))
+    if not np.isfinite(dst_quad).all() or quad_area < 16.0:
+        return warp_garment_affine(garment, alignment, output_shape)
+
+    try:
+        H = cv2.getPerspectiveTransform(
+            alignment.source_quad.astype(np.float32),
+            dst_quad,
+        )
+    except cv2.error:
+        return warp_garment_affine(garment, alignment, output_shape)
+
+    if not np.isfinite(H).all():
+        return warp_garment_affine(garment, alignment, output_shape)
+
     warped_rgb = cv2.warpPerspective(
         garment.rgb,
         H,
         (frame_w, frame_h),
         flags=cv2.INTER_LINEAR,
-        borderMode=cv2.BORDER_CONSTANT,
-        borderValue=(0, 0, 0),
+        borderMode=cv2.BORDER_REPLICATE,
     )
     warped_alpha = cv2.warpPerspective(
         garment.alpha.astype(np.float32),
@@ -188,6 +205,7 @@ def warp_garment_perspective(
         borderValue=0.0,
     )
     warped_alpha = np.clip(warped_alpha, 0.0, 1.0).astype(np.float32)
+    warped_rgb = np.where(warped_alpha[:, :, None] > 1e-4, warped_rgb, 0).astype(np.uint8)
     mask = (warped_alpha >= 0.5).astype(np.uint8) * 255
     rgba = np.dstack([warped_rgb, np.clip(warped_alpha * 255.0, 0, 255).astype(np.uint8)])
     return WarpedGarment(
@@ -264,8 +282,7 @@ def warp_garment_tps(
         map_x,
         map_y,
         interpolation=cv2.INTER_LINEAR,
-        borderMode=cv2.BORDER_CONSTANT,
-        borderValue=(0, 0, 0),
+        borderMode=cv2.BORDER_REPLICATE,
     )
     warped_alpha = cv2.remap(
         garment.alpha.astype(np.float32),
@@ -281,7 +298,7 @@ def warp_garment_tps(
     roi_mask = _build_target_roi_mask(alignment.target_quad, frame_h, frame_w, margin=0.35)
     if roi_mask is not None:
         warped_alpha = np.where(roi_mask > 0, warped_alpha, 0.0).astype(np.float32)
-        warped_rgb = np.where(roi_mask[:, :, None] > 0, warped_rgb, 0).astype(np.uint8)
+    warped_rgb = np.where(warped_alpha[:, :, None] > 1e-4, warped_rgb, 0).astype(np.uint8)
 
     mask = (warped_alpha >= 0.5).astype(np.uint8) * 255
     rgba = np.dstack([warped_rgb, np.clip(warped_alpha * 255.0, 0, 255).astype(np.uint8)])
@@ -307,12 +324,14 @@ class GarmentWarper:
         alignment: GarmentAlignment,
         output_shape: tuple[int, int] | tuple[int, int, int],
         method: str | None = None,
+        config: TryOnConfig | None = None,
     ) -> WarpedGarment:
-        active_method = (method or self.config.warping_method).lower()
+        active_cfg = config if config is not None else self.config
+        active_method = (method or active_cfg.warping_method).lower()
         if not alignment.valid:
             return _empty_warped(int(output_shape[0]), int(output_shape[1]))
         if active_method == "tps":
-            return warp_garment_tps(garment, alignment, output_shape, config=self.config)
+            return warp_garment_tps(garment, alignment, output_shape, config=active_cfg)
         if active_method == "perspective":
             return warp_garment_perspective(garment, alignment, output_shape)
         if active_method == "affine":

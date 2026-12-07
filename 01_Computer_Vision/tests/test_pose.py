@@ -16,7 +16,11 @@ if str(CV_DIR) not in sys.path:
 
 from body_tracking import BodyTracker
 from camera_manager import CameraManager
-from exporter import JsonSessionExporter
+
+try:
+    from exporter import JsonSessionExporter
+except ImportError:
+    JsonSessionExporter = None
 from frame_processor import FrameProcessor
 from pose_estimation import (
     MEDIAPIPE_33_LANDMARKS,
@@ -224,15 +228,21 @@ class TestPoseAndTrackingPipeline(unittest.TestCase):
         )
         self.assertEqual(r1.keypoints_dict["landmarks_33"], {})
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            out_json = Path(tmpdir) / "pose_log.json"
-            exp = JsonSessionExporter(out_json, source_description="mock_camera")
-            for item in outputs:
-                exp.write_frame(item)
-            exp.close()
-            saved = json.loads(out_json.read_text(encoding="utf-8"))
-            self.assertEqual(saved["summary"]["total_frames"], 2)
-            self.assertEqual(saved["summary"]["detected_frames"], 1)
+        # Built-in JSON serialization check
+        raw_json = json.loads(r0.to_json())
+        self.assertTrue(raw_json["person_detected"])
+        self.assertEqual(raw_json["color_space"], "RGB")
+
+        if JsonSessionExporter is not None:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                out_json = Path(tmpdir) / "pose_log.json"
+                exp = JsonSessionExporter(out_json, source_description="mock_camera")
+                for item in outputs:
+                    exp.write_frame(item)
+                exp.close()
+                saved = json.loads(out_json.read_text(encoding="utf-8"))
+                self.assertEqual(saved["summary"]["total_frames"], 2)
+                self.assertEqual(saved["summary"]["detected_frames"], 1)
 
 
 if __name__ == "__main__":

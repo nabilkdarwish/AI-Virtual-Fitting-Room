@@ -40,7 +40,9 @@ class LoadedGarment:
 
 
 def _keep_largest_component(binary_mask: np.ndarray, min_area: int = 64) -> np.ndarray:
-    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(binary_mask, connectivity=8)
+    num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(
+        binary_mask, connectivity=8
+    )
     if num_labels <= 1:
         return binary_mask.copy()
     areas = stats[1:, cv2.CC_STAT_AREA]
@@ -178,7 +180,9 @@ def _decontaminate_border_colors(rgb: np.ndarray, core_mask: np.ndarray) -> np.n
         )
         fg_ys, fg_xs = np.where(core_mask > 0)
         idx = np.clip(labels - 1, 0, len(fg_ys) - 1)
-        rgb_clean[bg_region > 0] = rgb[fg_ys[idx[bg_region > 0]], fg_xs[idx[bg_region > 0]]]
+        rgb_clean[bg_region > 0] = rgb[
+            fg_ys[idx[bg_region > 0]], fg_xs[idx[bg_region > 0]]
+        ]
     return rgb_clean
 
 
@@ -194,9 +198,13 @@ def remove_garment_background(
     if image.ndim == 2:
         image = np.stack([image, image, image], axis=-1)
     if image.ndim != 3 or image.shape[2] not in (3, 4):
-        raise ValueError(f"Garment image must have shape (H, W, 3) or (H, W, 4), got {image.shape}.")
+        raise ValueError(
+            f"Garment image must have shape (H, W, 3) or (H, W, 4), got {image.shape}."
+        )
 
-    img_u8 = np.clip(image, 0, 255).astype(np.uint8) if image.dtype != np.uint8 else image
+    img_u8 = (
+        np.clip(image, 0, 255).astype(np.uint8) if image.dtype != np.uint8 else image
+    )
     method = config.bg_removal_method.lower()
 
     # 1. If RGBA already has meaningful transparency, trust it and decontaminate transparent RGB
@@ -207,25 +215,36 @@ def remove_garment_background(
         if method == "alpha_only" or transparent_ratio >= 0.02:
             alpha = (raw_alpha.astype(np.float32) / 255.0).clip(0.0, 1.0)
             mask = (raw_alpha >= 128).astype(np.uint8) * 255
-            rgb_clean = _decontaminate_border_colors(rgb, mask) if np.any(mask > 0) else rgb
+            rgb_clean = (
+                _decontaminate_border_colors(rgb, mask) if np.any(mask > 0) else rgb
+            )
             return rgb_clean, alpha, mask, "alpha_channel"
     else:
         rgb = img_u8.copy()
 
     if method == "alpha_only":
         h, w = rgb.shape[:2]
-        return rgb, np.ones((h, w), dtype=np.float32), np.full((h, w), 255, dtype=np.uint8), "opaque_rgb"
+        return (
+            rgb,
+            np.ones((h, w), dtype=np.float32),
+            np.full((h, w), 255, dtype=np.uint8),
+            "opaque_rgb",
+        )
 
     fg_mask, border_std = _estimate_border_background_mask(
         rgb, lab_threshold=config.bg_lab_distance_threshold
     )
-    fg_ratio = float(np.count_nonzero(fg_mask)) / float(max(1, rgb.shape[0] * rgb.shape[1]))
+    fg_ratio = float(np.count_nonzero(fg_mask)) / float(
+        max(1, rgb.shape[0] * rgb.shape[1])
+    )
 
     used_method = "border_flood"
     if method == "grabcut" or (
         method == "auto" and (border_std > 12.0 or fg_ratio < 0.08 or fg_ratio > 0.94)
     ):
-        fg_mask = _refine_with_grabcut(rgb, fg_mask, iterations=config.bg_grabcut_iterations)
+        fg_mask = _refine_with_grabcut(
+            rgb, fg_mask, iterations=config.bg_grabcut_iterations
+        )
         used_method = "grabcut"
 
     # Morphological cleanup + hole fill + largest connected component
@@ -275,10 +294,16 @@ def _crop_to_mask(
     y2 = min(h, int(ys.max()) + 1 + padding_px)
     x1 = max(0, int(xs.min()) - padding_px)
     x2 = min(w, int(xs.max()) + 1 + padding_px)
-    return rgb[y1:y2, x1:x2].copy(), alpha[y1:y2, x1:x2].copy(), mask[y1:y2, x1:x2].copy()
+    return (
+        rgb[y1:y2, x1:x2].copy(),
+        alpha[y1:y2, x1:x2].copy(),
+        mask[y1:y2, x1:x2].copy(),
+    )
 
 
-def _row_span(mask: np.ndarray, y_ratio: float, fallback_x: tuple[float, float]) -> tuple[float, float, float]:
+def _row_span(
+    mask: np.ndarray, y_ratio: float, fallback_x: tuple[float, float]
+) -> tuple[float, float, float]:
     """Return `(x_left, x_right, y)` of active foreground pixels near `y_ratio` of garment height."""
     h, w = mask.shape[:2]
     y = int(np.clip(round(y_ratio * (h - 1)), 0, h - 1))
@@ -326,12 +351,16 @@ def detect_garment_anchors(mask: np.ndarray) -> dict[str, tuple[float, float]]:
     mid_col_lo = max(0, int(round(cx - 0.04 * gw)))
     mid_col_hi = min(w, int(round(cx + 0.04 * gw)) + 1)
     center_strip_ys = np.where(mask[:, mid_col_lo:mid_col_hi] > 0)[0]
-    collar_y = float(center_strip_ys.min()) if len(center_strip_ys) > 0 else y_min + 0.06 * gh
+    collar_y = (
+        float(center_strip_ys.min()) if len(center_strip_ys) > 0 else y_min + 0.06 * gh
+    )
     collar_y = float(np.clip(collar_y, y_min, y_min + 0.28 * gh))
 
     # Shoulder row (~14% down from garment top)
     sh_y_ratio = (y_min + 0.14 * gh) / max(1.0, float(h - 1))
-    sh_l, sh_r, sh_y = _row_span(mask, sh_y_ratio, (x_min + 0.15 * gw, x_max - 0.15 * gw))
+    sh_l, sh_r, sh_y = _row_span(
+        mask, sh_y_ratio, (x_min + 0.15 * gw, x_max - 0.15 * gw)
+    )
     # Pull shoulder anchors slightly inward if sleeves flare horizontally wide
     sh_span = sh_r - sh_l
     if sh_span > 0.85 * gw:
@@ -341,7 +370,9 @@ def detect_garment_anchors(mask: np.ndarray) -> dict[str, tuple[float, float]]:
 
     # Waist / mid-torso row (~62% down from garment top)
     waist_y_ratio = (y_min + 0.62 * gh) / max(1.0, float(h - 1))
-    w_l, w_r, w_y = _row_span(mask, waist_y_ratio, (x_min + 0.20 * gw, x_max - 0.20 * gw))
+    w_l, w_r, w_y = _row_span(
+        mask, waist_y_ratio, (x_min + 0.20 * gw, x_max - 0.20 * gw)
+    )
 
     # Bottom hem row (~94% down from garment top)
     hem_y_ratio = (y_min + 0.94 * gh) / max(1.0, float(h - 1))
@@ -452,10 +483,14 @@ class GarmentLoader:
             pil_img = ImageOps.exif_transpose(garment)
             mode = "RGBA" if "A" in pil_img.getbands() else "RGB"
             arr = np.array(pil_img.convert(mode), dtype=np.uint8)
-            return load_garment_from_array(arr, clothing_type=clothing_type, config=active_cfg)
+            return load_garment_from_array(
+                arr, clothing_type=clothing_type, config=active_cfg
+            )
 
         if isinstance(garment, np.ndarray):
-            return load_garment_from_array(garment, clothing_type=clothing_type, config=active_cfg)
+            return load_garment_from_array(
+                garment, clothing_type=clothing_type, config=active_cfg
+            )
 
         raise TypeError(f"Unsupported garment input type: {type(garment).__name__}")
 

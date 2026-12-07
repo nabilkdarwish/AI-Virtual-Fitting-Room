@@ -1,0 +1,29 @@
+Stage,Method,Metric,Value
+Preprocessing,Baseline (Gaussian + HistEq),psnr,9.705
+Preprocessing,Baseline (Gaussian + HistEq),ssim,0.2429
+Preprocessing,Proposed (Bilateral + CLAHE),psnr,19.364
+Preprocessing,Proposed (Bilateral + CLAHE),ssim,0.6827
+Segmentation,Baseline (Otsu),warm_latency_ms,33.47
+Segmentation,Baseline (Otsu),approx_fps,29.9
+Segmentation,Baseline (Otsu),mean_fg_ratio,0.229
+Segmentation,Baseline (Otsu),iou,0.7312
+Segmentation,Baseline (Otsu),dice,0.8031
+Segmentation,Baseline (Otsu),accuracy,0.9558
+Segmentation,Baseline (GrabCut),warm_latency_ms,3868.67
+Segmentation,Baseline (GrabCut),approx_fps,0.3
+Segmentation,Baseline (GrabCut),mean_fg_ratio,0.2586
+Segmentation,Baseline (GrabCut),iou,0.6553
+Segmentation,Baseline (GrabCut),dice,0.7813
+Segmentation,Baseline (GrabCut),accuracy,0.8998
+Segmentation,MediaPipe Binary (Fast),warm_latency_ms,52.22
+Segmentation,MediaPipe Binary (Fast),approx_fps,19.2
+Segmentation,MediaPipe Binary (Fast),mean_fg_ratio,0.2349
+Segmentation,MediaPipe Binary (Fast),iou,0.9612
+Segmentation,MediaPipe Binary (Fast),dice,0.9801
+Segmentation,MediaPipe Binary (Fast),accuracy,0.9932
+Segmentation,Proposed (MediaPipe Multiclass + Morph),warm_latency_ms,271.64
+Segmentation,Proposed (MediaPipe Multiclass + Morph),approx_fps,3.7
+Segmentation,Proposed (MediaPipe Multiclass + Morph),mean_fg_ratio,0.1812
+Segmentation,Proposed (MediaPipe Multiclass + Morph),iou,0.9624
+Segmentation,Proposed (MediaPipe Multiclass + Morph),dice,0.9807
+Segmentation,Proposed (MediaPipe Multiclass + Morph),accuracy,0.9935

@@ -158,6 +158,13 @@ with st.sidebar:
 
     st.divider()
     st.subheader("Try-On Engine Settings")
+    engine_mode_label = st.selectbox(
+        "Engine mode",
+        ["Fast Real-Time Warp (04)", "AI Model (03_AI_Models)"],
+        index=0,
+        help="Fast Warp uses TPS/Perspective/Affine for live speed; AI Model uses 03_AI_Models (CatVTON on GPU / Baseline fallback on CPU).",
+    )
+    engine_mode = "ai_enhanced" if "03_AI_Models" in engine_mode_label else "fast_warp"
     warping_method = st.selectbox(
         "Warping method",
         ["tps", "perspective", "affine"],
@@ -180,6 +187,7 @@ with st.sidebar:
 
     # Isolated per-session config (never mutates shared engine across browser tabs)
     session_config = TryOnConfig(
+        engine_mode=engine_mode,
         warping_method=warping_method,
         blend_mode=blend_mode,
         fit_scale_multiplier=fit_scale,

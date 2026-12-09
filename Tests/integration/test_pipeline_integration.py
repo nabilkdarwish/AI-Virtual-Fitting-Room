@@ -211,3 +211,32 @@ def test_edge_cases_grayscale_oversized_and_repeated_mode_switching() -> None:
         assert max(r_huge.final_frame.shape[:2]) == 1920
     finally:
         engine.close()
+
+
+def test_four_module_integration_with_03_ai_models_no_collision() -> None:
+    """Verify 01 (CV) + 02 (Image Processing) + 03 (AI Models) + 04 (Try-On) run together cleanly."""
+    frame_rgb, landmarks = _make_person_frame(h=480, w=640)
+    garment_rgb = _make_catalog_shirt()
+
+    cfg = TryOnConfig(engine_mode="ai_enhanced", segmentation_method="otsu")
+    engine = TryOnEngine(config=cfg)
+    try:
+        status = engine.get_module_status()
+        assert status["01_Computer_Vision"]["connected"] is True
+        assert status["02_Image_Processing"]["connected"] is True
+        assert status["03_AI_Models"]["connected"] is True
+        assert status["04_Virtual_TryOn"]["connected"] is True
+
+        result = engine.process_frame(
+            frame=frame_rgb,
+            garment=garment_rgb,
+            clothing_type="Tops",
+            external_landmarks=landmarks,
+            mode="ai_enhanced",
+        )
+        assert result.success is True
+        assert result.mode_used == "ai_enhanced"
+        assert result.final_frame.shape == frame_rgb.shape
+        assert "ai_inference_ms" in result.timings_ms
+    finally:
+        engine.close()

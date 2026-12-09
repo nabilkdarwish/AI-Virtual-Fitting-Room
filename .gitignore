@@ -44,6 +44,7 @@ Models/pretrained/*
 !Models/pretrained/.gitkeep
 Models/checkpoints/*
 !Models/checkpoints/.gitkeep
+03_AI_Models/CatVTON/
 *.pt
 *.pth
 *.bin

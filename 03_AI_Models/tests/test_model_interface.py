@@ -23,7 +23,7 @@ from model_interface import (
     run_tryon,
     virtual_try_on,
 )
-from preprocessing import prepare_inputs
+from model_preprocessing import prepare_inputs
 
 
 def _sample_inputs(h: int = 480, w: int = 640):

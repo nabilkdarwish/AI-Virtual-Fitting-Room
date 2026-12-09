@@ -25,7 +25,7 @@ if _HERE not in sys.path:
 from model_config import PRESETS, ModelConfig
 from model_inference import baseline_tryon, catvton_infer, timed
 from model_loader import CatVTONLoader
-from preprocessing import prepare_inputs_with_meta, restore_to_orig_size
+from model_preprocessing import prepare_inputs_with_meta, restore_to_orig_size
 
 
 # ---------------------------------------------------------------- backends (swap models here)

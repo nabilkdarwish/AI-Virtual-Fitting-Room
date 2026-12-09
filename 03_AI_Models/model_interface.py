@@ -40,7 +40,7 @@ if _HERE not in sys.path:
 
 from model_config import DEFAULT_CONFIG, PRESETS, ModelConfig
 from model_manager import ModelManager, gpu_info, register_backend
-from preprocessing import TryOnInputError
+from model_preprocessing import TryOnInputError
 
 __all__ = [
     "PRESETS",

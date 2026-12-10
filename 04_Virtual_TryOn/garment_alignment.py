@@ -231,9 +231,11 @@ def compute_garment_alignment(
     has_hips = "left_hip" in kp and "right_hip" in kp
     if has_hips:
         hip_l, hip_r = _ordered_pair(kp["left_hip"], kp["right_hip"])
+        # Reject clamped bottom-edge hips (seated laptop webcam) so torso never squashes flat
+        near_bottom_edge = (hip_l[1] >= 0.96 * frame_h) or (hip_r[1] >= 0.96 * frame_h)
         hip_mid = 0.5 * (hip_l + hip_r)
         torso_h = float(np.dot(hip_mid - sh_mid, u_down))
-        if torso_h < 0.55 * shoulder_width or torso_h > 3.2 * shoulder_width:
+        if near_bottom_edge or torso_h < 0.85 * shoulder_width or torso_h > 3.2 * shoulder_width:
             has_hips = False
 
     if not has_hips:
@@ -271,11 +273,13 @@ def compute_garment_alignment(
         t_hem_r = t_hem_c + u_right * hem_half_w
     else:
         # Upper-body / outerwear / dress alignment anchored cleanly on shoulders and hips
+        # Collar sits at the base of the neck (just above shoulder line), strictly above shoulders
         collar_pt = sh_mid - u_down * (config.collar_above_shoulder_ratio * shoulder_width) + vert_shift
-        # Garment shoulders extend naturally across anatomical shoulder joints to wrap sleeves
-        garment_sh_half = 0.5 * shoulder_width * (width_scale * 0.84)
-        t_sh_l = sh_mid - u_right * garment_sh_half - u_down * (0.04 * shoulder_width) + vert_shift
-        t_sh_r = sh_mid + u_right * garment_sh_half - u_down * (0.04 * shoulder_width) + vert_shift
+        # Garment shoulders sit right on top of the shoulder joints (cleanly below collar_pt, monotonic Y)
+        garment_sh_half = 0.5 * shoulder_width * (width_scale * 0.86)
+        sh_y_offset = max(0.0, min(0.05, config.collar_above_shoulder_ratio - 0.14))
+        t_sh_l = sh_mid - u_right * garment_sh_half - u_down * (sh_y_offset * shoulder_width) + vert_shift
+        t_sh_r = sh_mid + u_right * garment_sh_half - u_down * (sh_y_offset * shoulder_width) + vert_shift
 
         # Subtle torso taper between shoulders and hips
         body_mid_span = 0.5 * (shoulder_width + hip_width)

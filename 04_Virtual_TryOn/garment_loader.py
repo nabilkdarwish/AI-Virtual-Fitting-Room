@@ -12,9 +12,139 @@ import numpy as np
 from PIL import Image, ImageOps
 
 try:
-    from .tryon_config import DEFAULT_TRYON_CONFIG, TryOnConfig
+    from .tryon_config import (
+        DEFAULT_MULTICLASS_SEG_MODEL,
+        DEFAULT_TRYON_CONFIG,
+        TryOnConfig,
+    )
 except ImportError:
-    from tryon_config import DEFAULT_TRYON_CONFIG, TryOnConfig
+    from tryon_config import (
+        DEFAULT_MULTICLASS_SEG_MODEL,
+        DEFAULT_TRYON_CONFIG,
+        TryOnConfig,
+    )
+
+
+_GARMENT_MODEL_SEGMENTER: Any | None = None
+_GARMENT_MODEL_SEGMENTER_FAILED: bool = False
+
+
+def _get_garment_multiclass_segmenter() -> Any | None:
+    """Lazily initialize MediaPipe multiclass segmenter to strip human models from catalog photos."""
+    global _GARMENT_MODEL_SEGMENTER, _GARMENT_MODEL_SEGMENTER_FAILED
+    if _GARMENT_MODEL_SEGMENTER_FAILED:
+        return None
+    if _GARMENT_MODEL_SEGMENTER is not None:
+        return _GARMENT_MODEL_SEGMENTER
+    model_path = Path(DEFAULT_MULTICLASS_SEG_MODEL)
+    if not model_path.is_file():
+        return None
+    try:
+        from mediapipe.tasks.python import BaseOptions, vision
+
+        options = vision.ImageSegmenterOptions(
+            base_options=BaseOptions(model_asset_path=str(model_path.resolve())),
+            running_mode=vision.RunningMode.IMAGE,
+            output_confidence_masks=False,
+            output_category_mask=True,
+        )
+        _GARMENT_MODEL_SEGMENTER = vision.ImageSegmenter.create_from_options(options)
+        return _GARMENT_MODEL_SEGMENTER
+    except Exception:
+        _GARMENT_MODEL_SEGMENTER_FAILED = True
+        return None
+
+
+def _strip_human_model_if_present(
+    rgb: np.ndarray,
+    fg_mask: np.ndarray,
+    clothing_type: str = "Tops",
+) -> tuple[np.ndarray, bool]:
+    """
+    Detect if a catalog product image shows a human model wearing the garment
+    (common in Fashion Product Images) and isolate ONLY the target garment pixels,
+    removing the model's head, hair, arms, hands, and contrasting trousers.
+    """
+    segmenter = _get_garment_multiclass_segmenter()
+    if segmenter is None:
+        return fg_mask, False
+
+    try:
+        import mediapipe as mp
+
+        h, w = rgb.shape[:2]
+        mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb))
+        result = segmenter.segment(mp_img)
+        if result is None or result.category_mask is None:
+            return fg_mask, False
+
+        cat = np.squeeze(result.category_mask.numpy_view()).astype(np.uint8)
+        if cat.shape != (h, w):
+            cat = cv2.resize(cat, (w, h), interpolation=cv2.INTER_NEAREST)
+    except Exception:
+        return fg_mask, False
+
+    # MediaPipe multiclass IDs: 1=hair, 2=body_skin, 3=face_skin, 4=clothes, 5=others
+    fg_pixels = max(1, int(np.count_nonzero(fg_mask > 0)))
+    face_hair_mask = ((cat == 1) | (cat == 3)) & (fg_mask > 0)
+    skin_mask = (cat == 2) & (fg_mask > 0)
+    non_cloth_person = ((cat == 1) | (cat == 2) | (cat == 3)) & (fg_mask > 0)
+
+    face_hair_ratio = float(np.count_nonzero(face_hair_mask)) / float(fg_pixels)
+    skin_ratio = float(np.count_nonzero(skin_mask)) / float(fg_pixels)
+
+    # Trigger only when a human model is genuinely present in the product photo
+    has_model = (face_hair_ratio >= 0.025) or (skin_ratio >= 0.08 and face_hair_ratio >= 0.01)
+    if not has_model:
+        return fg_mask, False
+
+    # Subtract ONLY hair/face/skin from the solid foreground mask so graphic logos
+    # and printed textures on shirts are NEVER punched out by multiclass uncertainty.
+    clothes_mask = np.where((fg_mask > 0) & (~non_cloth_person), 255, 0).astype(np.uint8)
+    # Also remove any stray pixels above the chin/neck line (top of face/hair)
+    fh_ys = np.where(face_hair_mask)[0]
+    if len(fh_ys) > 10:
+        chin_y = int(np.percentile(fh_ys, 90))
+        clothes_mask[:chin_y, :] = 0
+
+    ctype = (clothing_type or "Tops").strip().lower()
+    is_upper = any(k in ctype for k in ("top", "outer", "shirt", "jacket", "coat", "other"))
+    if is_upper and "dress" not in ctype and "bottom" not in ctype:
+        # Remove trousers/jeans at the bottom of upper-body model shots by detecting
+        # where row-wise chromaticity shifts away from the shirt torso.
+        ys, xs = np.where(clothes_mask > 0)
+        if len(ys) >= 64:
+            y_min, y_max = int(ys.min()), int(ys.max())
+            span_h = max(1, y_max - y_min)
+            # Reference torso color from upper-middle shirt (15%..55% of remaining clothes)
+            ref_y1 = y_min + int(0.15 * span_h)
+            ref_y2 = y_min + int(0.55 * span_h)
+            ref_mask = np.zeros_like(clothes_mask)
+            ref_mask[ref_y1 : max(ref_y1 + 1, ref_y2), :] = 255
+            ref_pixels = (clothes_mask > 0) & (ref_mask > 0)
+            if int(np.count_nonzero(ref_pixels)) >= 32:
+                lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
+                ref_median = np.median(lab[ref_pixels], axis=0)
+                # Scan rows below 58% of height to find the shirt-hem -> jeans transition
+                scan_start = y_min + int(0.58 * span_h)
+                cut_y = y_max + 1
+                for row_y in range(scan_start, y_max + 1):
+                    row_xs = np.where(clothes_mask[row_y] > 0)[0]
+                    if len(row_xs) < 6:
+                        continue
+                    row_med = np.median(lab[row_y, row_xs], axis=0)
+                    row_dist = float(np.linalg.norm(row_med - ref_median))
+                    if row_dist > 42.0:
+                        cut_y = row_y
+                        break
+                if cut_y <= y_max:
+                    clothes_mask[cut_y:, :] = 0
+
+    clothes_mask = _keep_largest_component(clothes_mask)
+    # Require a substantial shirt silhouette (at least 20% of original foreground)
+    if int(np.count_nonzero(clothes_mask)) < int(0.20 * fg_pixels):
+        return fg_mask, False
+    return clothes_mask, True
 
 
 @dataclass
@@ -189,11 +319,13 @@ def _decontaminate_border_colors(rgb: np.ndarray, core_mask: np.ndarray) -> np.n
 def remove_garment_background(
     image: np.ndarray,
     config: TryOnConfig = DEFAULT_TRYON_CONFIG,
+    clothing_type: str = "Tops",
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, str]:
     """
     Remove studio/product background and return `(rgb, alpha_f32, binary_mask_u8, method_used)`.
 
-    Preserves existing alpha channels whenever a transparent PNG garment is provided.
+    Preserves existing alpha channels whenever a transparent PNG garment is provided,
+    upscales low-res catalog thumbnails cleanly, and strips human models from on-model photos.
     """
     if image.ndim == 2:
         image = np.stack([image, image, image], axis=-1)
@@ -205,6 +337,17 @@ def remove_garment_background(
     img_u8 = (
         np.clip(image, 0, 255).astype(np.uint8) if image.dtype != np.uint8 else image
     )
+    # Upscale tiny low-res catalog thumbnails (e.g. 60x80 Fashion Product Images) for clean segmentation & warping
+    if img_u8.shape[2] == 3 and max(img_u8.shape[0], img_u8.shape[1]) < 240:
+        scale = 256.0 / float(max(img_u8.shape[0], img_u8.shape[1]))
+        img_u8 = cv2.resize(
+            img_u8,
+            (
+                max(1, int(round(img_u8.shape[1] * scale))),
+                max(1, int(round(img_u8.shape[0] * scale))),
+            ),
+            interpolation=cv2.INTER_CUBIC,
+        )
     method = config.bg_removal_method.lower()
 
     # 1. If RGBA already has meaningful transparency, trust it and decontaminate transparent RGB
@@ -254,6 +397,17 @@ def remove_garment_background(
     fg_mask = cv2.morphologyEx(fg_mask, cv2.MORPH_CLOSE, close_k)
     fg_mask = _keep_largest_component(fg_mask)
     fg_mask = _fill_internal_holes(fg_mask)
+
+    # Strip human model (head, hair, arms, trousers) if this is an on-model catalog photo
+    if method != "alpha_only":
+        stripped_mask, did_strip = _strip_human_model_if_present(
+            rgb, fg_mask, clothing_type=clothing_type
+        )
+        if did_strip:
+            fg_mask = cv2.morphologyEx(stripped_mask, cv2.MORPH_CLOSE, close_k)
+            fg_mask = _keep_largest_component(fg_mask)
+            fg_mask = _fill_internal_holes(fg_mask)
+            used_method = "model_stripped_clothes"
 
     if np.count_nonzero(fg_mask) < 32:
         fg_mask = np.full(rgb.shape[:2], 255, dtype=np.uint8)
@@ -347,20 +501,23 @@ def detect_garment_anchors(mask: np.ndarray) -> dict[str, tuple[float, float]]:
     gh = max(1.0, y_max - y_min)
     cx = 0.5 * (x_min + x_max)
 
-    # Collar center: top-most foreground pixel along the garment center line
+    # Collar center: top-most foreground pixel along the garment center line, clamped cleanly
     mid_col_lo = max(0, int(round(cx - 0.04 * gw)))
     mid_col_hi = min(w, int(round(cx + 0.04 * gw)) + 1)
     center_strip_ys = np.where(mask[:, mid_col_lo:mid_col_hi] > 0)[0]
     collar_y = (
         float(center_strip_ys.min()) if len(center_strip_ys) > 0 else y_min + 0.06 * gh
     )
-    collar_y = float(np.clip(collar_y, y_min, y_min + 0.28 * gh))
+    collar_y = float(np.clip(collar_y, y_min + 0.02 * gh, y_min + 0.16 * gh))
 
-    # Shoulder row (~14% down from garment top)
-    sh_y_ratio = (y_min + 0.14 * gh) / max(1.0, float(h - 1))
+    # Shoulder row: strictly below collar_y so source & target Y-ordering are always monotonic
+    # (prevents TPS neckline foldover artifacts on deep scoop/V-neck garments!)
+    sh_target_y = max(y_min + 0.16 * gh, collar_y + 0.05 * gh)
+    sh_y_ratio = sh_target_y / max(1.0, float(h - 1))
     sh_l, sh_r, sh_y = _row_span(
         mask, sh_y_ratio, (x_min + 0.15 * gw, x_max - 0.15 * gw)
     )
+    sh_y = max(sh_y, collar_y + max(2.0, 0.04 * gh))
     # Pull shoulder anchors slightly inward if sleeves flare horizontally wide
     sh_span = sh_r - sh_l
     if sh_span > 0.85 * gw:
@@ -401,7 +558,9 @@ def load_garment_from_array(
     source_path: str | None = None,
 ) -> LoadedGarment:
     """Process an in-memory RGB/RGBA numpy garment image into a `LoadedGarment`."""
-    rgb, alpha, mask, method_used = remove_garment_background(image, config=config)
+    rgb, alpha, mask, method_used = remove_garment_background(
+        image, config=config, clothing_type=clothing_type
+    )
     rgb, alpha, mask = _crop_to_mask(
         rgb, alpha, mask, padding_px=config.garment_crop_padding_px
     )

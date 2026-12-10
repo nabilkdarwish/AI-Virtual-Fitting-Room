@@ -259,8 +259,20 @@ def restore_to_original_frame(
     proc_h, proc_w = composited_processed_rgb.shape[:2]
     pad_left = max(0, min(proc_w - 1, int(transform_info.get("pad_left", 0))))
     pad_top = max(0, min(proc_h - 1, int(transform_info.get("pad_top", 0))))
-    new_w = max(1, min(proc_w - pad_left, int(transform_info.get("new_width", proc_w))))
-    new_h = max(1, min(proc_h - pad_top, int(transform_info.get("new_height", proc_h))))
+
+    raw_new_w = transform_info.get("resized_width", transform_info.get("new_width"))
+    raw_new_h = transform_info.get("resized_height", transform_info.get("new_height"))
+    if raw_new_w is None and "pad_right" in transform_info:
+        raw_new_w = proc_w - pad_left - int(transform_info["pad_right"])
+    if raw_new_h is None and "pad_bottom" in transform_info:
+        raw_new_h = proc_h - pad_top - int(transform_info["pad_bottom"])
+    if raw_new_w is None and "scale" in transform_info and "src_width" in transform_info:
+        raw_new_w = int(round(float(transform_info["src_width"]) * float(transform_info["scale"])))
+    if raw_new_h is None and "scale" in transform_info and "src_height" in transform_info:
+        raw_new_h = int(round(float(transform_info["src_height"]) * float(transform_info["scale"])))
+
+    new_w = max(1, min(proc_w - pad_left, int(raw_new_w if raw_new_w is not None else proc_w)))
+    new_h = max(1, min(proc_h - pad_top, int(raw_new_h if raw_new_h is not None else proc_h)))
     src_h, src_w = original_rgb.shape[:2]
 
     crop_rgb = composited_processed_rgb[pad_top : pad_top + new_h, pad_left : pad_left + new_w]

@@ -66,7 +66,7 @@ def display_name(item: dict[str, Any]) -> str:
 def show_garment_image(item: dict[str, Any], *, width: str = "stretch") -> None:
     path = image_for(item)
     if path:
-        st.image(str(path), use_container_width=(width == "stretch"))
+        st.image(str(path), width=width)
     else:
         st.caption("Product image not found in Dataset/Catalog.")
 
@@ -162,9 +162,13 @@ with st.sidebar:
         "Engine mode",
         ["Fast Real-Time Warp (04)", "AI Model (03_AI_Models)"],
         index=0,
-        help="Fast Warp uses TPS/Perspective/Affine for live speed; AI Model uses 03_AI_Models (CatVTON on GPU / Baseline fallback on CPU).",
+        help="Fast Warp uses Pose + TPS Warping + 3D Shading (works smoothly on any laptop); AI Model uses CatVTON (needs 8GB+ GPU, falls back to classical baseline on 4GB/CPU).",
     )
     engine_mode = "ai_enhanced" if "03_AI_Models" in engine_mode_label else "fast_warp"
+    if engine_mode == "ai_enhanced":
+        st.caption(
+            "⚠️ CatVTON Diffusion needs ≥8 GB VRAM; on 4 GB VRAM or CPU, `03_AI_Models` automatically uses its classical baseline fallback."
+        )
     warping_method = st.selectbox(
         "Warping method",
         ["tps", "perspective", "affine"],
@@ -181,8 +185,9 @@ with st.sidebar:
     fast_live_seg = st.checkbox(
         "Fast Live Segmentation",
         value=True,
-        help="Uses MediaPipe Binary segmentation during Live Mirror for higher FPS on CPU.",
+        help="Checked: MediaPipe Binary (~9 FPS on CPU, simple head box). Unchecked: MediaPipe Multiclass (~5 FPS, pixel-accurate jaw/neck/hair/hand cutout).",
     )
+    show_live_pose = st.checkbox("Show live pose skeleton", value=True)
     show_pipeline_stages = st.checkbox("Show pipeline stages (Debug)", value=False)
 
     # Isolated per-session config (never mutates shared engine across browser tabs)
@@ -219,7 +224,7 @@ with st.sidebar:
             active_garment_key = f"upload:{g_hash}"
             active_garment_type = "Tops"
             active_garment_label = custom_garment_file.name
-            st.image(g_arr, caption=active_garment_label, use_container_width=True)
+            st.image(g_arr, caption=active_garment_label, width="stretch")
     elif selected_item:
         show_garment_image(selected_item)
         active_garment_label = display_name(selected_item)
@@ -228,7 +233,7 @@ with st.sidebar:
         active_garment_key = f"catalog:{selected_item.get('product_id')}:{active_garment_type}"
         st.write(active_garment_label)
         st.caption(f"Product ID: {selected_item.get('product_id', '—')} · {active_garment_type}")
-        if st.button("Clear selection", use_container_width=True):
+        if st.button("Clear selection", width="stretch"):
             st.session_state.selected_product_id = ""
             st.session_state.confirmed_product_id = ""
             st.session_state.cached_tryon_key = None
@@ -268,7 +273,7 @@ with left:
             if p_err:
                 st.error(p_err)
             elif person_rgb is not None:
-                st.image(person_rgb, caption="Captured photo", use_container_width=True)
+                st.image(person_rgb, caption="Captured photo", width="stretch")
         else:
             st.info("Take a photo with your laptop camera to start.")
     elif image_source == "Upload an image":
@@ -281,22 +286,23 @@ with left:
             if p_err:
                 st.error(p_err)
             elif person_rgb is not None:
-                st.image(person_rgb, caption="Uploaded photo", use_container_width=True)
+                st.image(person_rgb, caption="Uploaded photo", width="stretch")
         else:
             st.info("Upload a front-facing photo to try on clothes.")
     else:
         st.info(
             "Live Mirror uses your built-in laptop webcam (`index=0`) via "
-            "`01_Computer_Vision.CameraManager`."
+            "`01_Computer_Vision.CameraManager`. Sit ~1–1.5m back so both shoulders are visible."
         )
         cam_col1, cam_col2 = st.columns(2)
         with cam_col1:
-            if st.button("▶ Start Live Mirror", type="primary", use_container_width=True):
+            if st.button("▶ Start Live Mirror", type="primary", width="stretch"):
                 st.session_state.live_mirror_running = True
         with cam_col2:
-            if st.button("⏹ Stop Live Mirror", use_container_width=True):
+            if st.button("⏹ Stop Live Mirror", width="stretch"):
                 st.session_state.live_mirror_running = False
                 engine.reset_session()
+        live_pose_placeholder = st.empty()
 
 with right:
     st.subheader("Virtual Try-On Result")
@@ -329,14 +335,20 @@ with right:
                             garment=prepared_garment,
                             clothing_type=active_garment_type,
                             is_live_video=True,
-                            return_intermediates=False,
+                            return_intermediates=show_live_pose,
                             config=session_config,
                             segmentation_method=live_seg_method,
                         )
+                        if show_live_pose and "pose_overlay" in res.intermediates:
+                            live_pose_placeholder.image(
+                                res.intermediates["pose_overlay"],
+                                caption=f"Live Pose & Alignment ({res.alignment_status})",
+                                width="stretch",
+                            )
                         frame_placeholder.image(
                             res.final_frame,
                             caption=f"Live Mirror · {active_garment_label}",
-                            use_container_width=True,
+                            width="stretch",
                         )
                         metrics_placeholder.caption(
                             f"{res.status_message} | FPS: {res.fps} | "
@@ -379,7 +391,7 @@ with right:
                 st.image(
                     result.final_frame,
                     caption=f"Try-On Output · {active_garment_label}",
-                    use_container_width=True,
+                    width="stretch",
                 )
                 st.success(result.status_message)
                 m1, m2, m3, m4 = st.columns(4)
@@ -393,11 +405,11 @@ with right:
                     data=_rgb_to_png_bytes(result.final_frame),
                     file_name="virtual_tryon_result.png",
                     mime="image/png",
-                    use_container_width=True,
+                    width="stretch",
                 )
             else:
                 st.warning(result.status_message)
-                st.image(result.final_frame, caption="Input frame", use_container_width=True)
+                st.image(result.final_frame, caption="Input frame", width="stretch")
 
             if show_pipeline_stages and result.intermediates:
                 with st.expander("Pipeline Stages & Diagnostics", expanded=True):
@@ -413,7 +425,7 @@ with right:
                             col.image(
                                 result.intermediates[key],
                                 caption=title,
-                                use_container_width=True,
+                                width="stretch",
                             )
                     st.json(result.timings_ms)
         elif active_garment_source is None:
@@ -482,7 +494,7 @@ else:
                         "Selected ✓" if is_selected else "Try this item",
                         key=f"select-{product_id}",
                         type="primary" if is_selected else "secondary",
-                        use_container_width=True,
+                        width="stretch",
                     ):
                         st.session_state.selected_product_id = product_id
                         st.session_state.confirmed_product_id = product_id

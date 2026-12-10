@@ -10,7 +10,13 @@ MODULE_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = MODULE_DIR.parent
 DEFAULT_CATALOG_DIR = PROJECT_ROOT / "Dataset" / "Catalog"
 DEFAULT_PRETRAINED_DIR = PROJECT_ROOT / "Models" / "pretrained"
-DEFAULT_POSE_LANDMARKER_TASK = DEFAULT_PRETRAINED_DIR / "pose_landmarker_lite.task"
+DEFAULT_POSE_LANDMARKER_FULL_TASK = DEFAULT_PRETRAINED_DIR / "pose_landmarker_full.task"
+DEFAULT_POSE_LANDMARKER_TASK = (
+    DEFAULT_POSE_LANDMARKER_FULL_TASK
+    if DEFAULT_POSE_LANDMARKER_FULL_TASK.is_file()
+    else DEFAULT_PRETRAINED_DIR / "pose_landmarker_lite.task"
+)
+DEFAULT_MULTICLASS_SEG_MODEL = DEFAULT_PRETRAINED_DIR / "selfie_multiclass_256x256.tflite"
 
 VALID_WARPING_METHODS = ("tps", "perspective", "affine")
 VALID_BLEND_MODES = ("feathered", "alpha", "seamless")
@@ -44,7 +50,7 @@ class TryOnConfig:
     dress_height_scale: float = 2.05
     bottom_width_scale: float = 1.38
     bottom_height_scale: float = 1.45
-    collar_above_shoulder_ratio: float = 0.24
+    collar_above_shoulder_ratio: float = 0.19
     hem_below_hip_ratio: float = 0.16
     max_rotation_deg: float = 35.0
     min_shoulder_width_px: float = 24.0
@@ -57,7 +63,7 @@ class TryOnConfig:
 
     # Geometric warping ("tps", "perspective", "affine")
     warping_method: str = "tps"
-    tps_regularization: float = 0.002
+    tps_regularization: float = 0.05
     tps_grid_size: int = 64  # Coarse TPS displacement grid upsampled cleanly for real-time FPS
 
     # Photometric rendering (illumination matching & 3D cylindrical torso shading)

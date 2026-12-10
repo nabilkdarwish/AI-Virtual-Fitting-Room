@@ -135,3 +135,37 @@ def test_restore_to_original_frame_preserves_native_aspect_ratio() -> None:
     assert np.array_equal(restored[80, 640], original_rgb[80, 640])
     # Garment center in native coords gets painted red
     assert restored[400, 640, 0] > 170
+
+
+def test_restore_to_original_frame_matches_image_processing_resized_keys() -> None:
+    """Regression test: 02_Image_Processing.resize_with_padding emits resized_width/resized_height."""
+    original_rgb = np.full((720, 1280, 3), 180, dtype=np.uint8)
+    scale = 512.0 / 1280.0
+    resized_w, resized_h = 512, 288
+    pad_top = (512 - resized_h) // 2  # 112
+
+    # Exact key set returned by 02_Image_Processing/preprocessing.py::resize_with_padding
+    transform_info = {
+        "scale": scale,
+        "pad_left": 0,
+        "pad_top": pad_top,
+        "resized_width": resized_w,
+        "resized_height": resized_h,
+        "src_width": 1280,
+        "src_height": 720,
+    }
+
+    # Paint garment in the lower half of the active 288px image region (rows 144..260 -> native y 360..650)
+    comp_512 = np.zeros((512, 512, 3), dtype=np.uint8)
+    comp_512[pad_top + 144 : pad_top + 260, 200:312] = (20, 200, 40)
+    alpha_512 = np.zeros((512, 512), dtype=np.float32)
+    alpha_512[pad_top + 144 : pad_top + 260, 200:312] = 1.0
+
+    restored = restore_to_original_frame(original_rgb, comp_512, alpha_512, transform_info)
+    assert restored.shape == (720, 1280, 3)
+    # Row 300 (native y < 360) must remain untouched gray background (no upward shift onto face!)
+    assert np.array_equal(restored[300, 640], original_rgb[300, 640])
+    # Row 600 (native y inside 360..650) must be painted green (no bottom truncation!)
+    assert restored[600, 640, 1] > 180
+    assert restored[600, 640, 0] < 40
+

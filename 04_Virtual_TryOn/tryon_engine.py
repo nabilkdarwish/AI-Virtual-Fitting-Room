@@ -127,28 +127,49 @@ class _MediaPipeTasksPoseAdapter:
             if idx >= len(raw_lms):
                 continue
             lm = raw_lms[idx]
+            raw_x = float(lm.x)
+            raw_y = float(lm.y)
             vis = self._pose_mod.clamp01(float(getattr(lm, "visibility", 1.0)))
+            pres = self._pose_mod.clamp01(float(getattr(lm, "presence", 1.0)))
+            conf = min(vis, pres)
+
+            # Critical close-up laptop webcam guard: landmarks outside the camera frame
+            # (e.g. hips below the bottom edge when seated) must NOT be clamped to y=1.0
+            # as visible points, otherwise torso height collapses vertically.
+            in_frame = (0.01 <= raw_x <= 0.99) and (0.01 <= raw_y <= 0.97)
+            if not in_frame:
+                conf = 0.0
+
             extracted[name] = self._pose_mod.RawLandmark(
                 index=idx,
                 name=name,
-                x=self._pose_mod.clamp01(float(lm.x)),
-                y=self._pose_mod.clamp01(float(lm.y)),
+                x=self._pose_mod.clamp01(raw_x),
+                y=self._pose_mod.clamp01(raw_y),
                 z=float(lm.z),
-                confidence=vis,
+                confidence=conf,
             )
 
+        shoulder_confs = [
+            extracted[k].confidence
+            for k in ("left_shoulder", "right_shoulder")
+            if k in extracted and extracted[k].confidence > 0.0
+        ]
         torso_confs = [
             extracted[k].confidence
             for k in self._pose_mod.CORE_TORSO_LANDMARKS
-            if k in extracted
+            if k in extracted and extracted[k].confidence > 0.0
         ]
-        overall_conf = (
-            float(sum(torso_confs) / len(torso_confs))
-            if torso_confs
-            else float(sum(p.confidence for p in extracted.values()) / max(1, len(extracted)))
-        )
+        if len(shoulder_confs) == 2:
+            overall_conf = float(sum(shoulder_confs) / 2.0)
+        elif torso_confs:
+            overall_conf = float(sum(torso_confs) / len(torso_confs))
+        else:
+            overall_conf = float(
+                sum(p.confidence for p in extracted.values()) / max(1, len(extracted))
+            )
+        has_visible = any(p.confidence >= self._min_conf for p in extracted.values())
         return self._pose_mod.PoseDetectionOutput(
-            person_detected=bool(extracted),
+            person_detected=bool(has_visible and overall_conf >= 0.35),
             overall_confidence=self._pose_mod.clamp01(overall_conf),
             landmarks=extracted,
         )
@@ -253,8 +274,11 @@ class _CVModuleBridge:
                 return {}, self.pose_backend, "NO_PERSON_DETECTED", tr.status
             return {}, self.pose_backend, "NO_PERSON_DETECTED", "IDLE"
 
+        min_vis = 0.50
         coords = {
-            name: (lm.x, lm.y, lm.z) for name, lm in raw_out.landmarks.items()
+            name: (lm.x, lm.y, lm.z)
+            for name, lm in raw_out.landmarks.items()
+            if lm.confidence >= min_vis
         }
         did_smooth = False
         if smooth and self.pose_smoother is not None:
@@ -262,7 +286,6 @@ class _CVModuleBridge:
                 coords, timestamp_ms=time.perf_counter() * 1000.0
             )
 
-        min_vis = 0.50
         landmarks: dict[str, Any] = {}
         for name, raw_lm in raw_out.landmarks.items():
             sx, sy, sz = coords.get(name, (raw_lm.x, raw_lm.y, raw_lm.z))
@@ -431,15 +454,16 @@ def _draw_pose_overlay(
     rgb_frame: np.ndarray,
     keypoints_px: dict[str, tuple[float, float]] | dict[str, Any],
     alignment: GarmentAlignment | None = None,
+    transform_info: dict[str, Any] | None = None,
 ) -> np.ndarray:
     """Draw detected keypoints and aligned garment target quad for UI diagnostics & paper figures."""
     vis = rgb_frame.copy()
     h, w = vis.shape[:2]
 
-    # Draw aligned target quad
+    # Draw aligned target quad (garment placement region)
     if alignment is not None and alignment.valid and alignment.target_quad is not None:
         quad = np.round(alignment.target_quad).astype(np.int32)
-        cv2.polylines(vis, [quad], isClosed=True, color=(56, 189, 248), thickness=2)
+        cv2.polylines(vis, [quad], isClosed=True, color=(56, 189, 248), thickness=2, lineType=cv2.LINE_AA)
 
     # Draw torso skeleton links if available
     pts: dict[str, tuple[int, int]] = {}
@@ -464,10 +488,39 @@ def _draw_pose_overlay(
         if a in pts and b in pts:
             cv2.line(vis, pts[a], pts[b], (34, 197, 94), 2, cv2.LINE_AA)
 
+    # Draw clean body landmarks (prioritize torso/arm landmarks to keep face uncluttered)
+    key_body_points = {
+        "nose",
+        "left_shoulder",
+        "right_shoulder",
+        "left_elbow",
+        "right_elbow",
+        "left_wrist",
+        "right_wrist",
+        "left_hip",
+        "right_hip",
+    }
     for name, (px, py) in pts.items():
+        if name not in key_body_points:
+            continue
         if 0 <= px < w and 0 <= py < h:
-            color = (244, 63, 94) if "shoulder" in name or "hip" in name else (250, 204, 21)
-            cv2.circle(vis, (px, py), 4, color, -1, cv2.LINE_AA)
+            if "shoulder" in name or "hip" in name:
+                color, radius = (244, 63, 94), 5
+            else:
+                color, radius = (250, 204, 21), 4
+            cv2.circle(vis, (px, py), radius, color, -1, cv2.LINE_AA)
+            cv2.circle(vis, (px, py), radius + 1, (255, 255, 255), 1, cv2.LINE_AA)
+
+    # Crop away black letterbox padding so the overlay matches the natural camera aspect ratio
+    if transform_info:
+        pad_l = max(0, min(w - 1, int(transform_info.get("pad_left", 0))))
+        pad_t = max(0, min(h - 1, int(transform_info.get("pad_top", 0))))
+        rw = transform_info.get("resized_width", transform_info.get("new_width"))
+        rh = transform_info.get("resized_height", transform_info.get("new_height"))
+        if rw is not None and rh is not None:
+            new_w = max(1, min(w - pad_l, int(rw)))
+            new_h = max(1, min(h - pad_t, int(rh)))
+            vis = np.ascontiguousarray(vis[pad_t : pad_t + new_h, pad_l : pad_l + new_w])
 
     return vis
 
@@ -775,7 +828,12 @@ class TryOnEngine:
             timings["alignment_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
 
             if return_intermediates:
-                intermediates["pose_overlay"] = _draw_pose_overlay(work_rgb, work_landmarks, alignment)
+                intermediates["pose_overlay"] = _draw_pose_overlay(
+                    work_rgb,
+                    work_landmarks,
+                    alignment,
+                    transform_info=transform_info,
+                )
 
             if not alignment.valid:
                 timings["total_ms"] = round((time.perf_counter() - t_total) * 1000.0, 2)

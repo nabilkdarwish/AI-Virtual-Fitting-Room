@@ -185,13 +185,15 @@ def parse_body_parts(
 
     head_mask = cv2.bitwise_and(head_mask, person_bin)
 
-    # 2. Forearms & hands mask
+    # 2. Forearms & hands mask (when real Pose exists, only use actually detected elbows/wrists
+    #    so close-up webcams never inject synthetic fallback hands onto the chest)
     arms_mask = np.zeros((h, w), dtype=np.uint8)
     forearm_thickness = max(6, int(round(config.forearm_thickness_ratio * shoulder_width)))
     hand_radius = max(8, int(round(config.hand_radius_ratio * shoulder_width)))
+    arm_kp = (keypoints_dict or {}) if has_pose else kp
     for side in ("left", "right"):
-        elbow = kp.get(f"{side}_elbow")
-        wrist = kp.get(f"{side}_wrist")
+        elbow = arm_kp.get(f"{side}_elbow")
+        wrist = arm_kp.get(f"{side}_wrist")
         if elbow is not None and wrist is not None:
             cv2.line(arms_mask, _pt_int(elbow), _pt_int(wrist), 255, thickness=forearm_thickness * 2)
         if wrist is not None:
@@ -205,9 +207,9 @@ def parse_body_parts(
         arms_skin = cv2.bitwise_and(arms_mask, skin_mask)
         preserve_mask = cv2.bitwise_or(head_mask, arms_skin)
 
-    if has_pose:
+    if has_pose and keypoints_dict:
         for side in ("left", "right"):
-            wrist = kp.get(f"{side}_wrist")
+            wrist = keypoints_dict.get(f"{side}_wrist")
             if wrist is not None:
                 cv2.circle(preserve_mask, _pt_int(wrist), int(round(hand_radius * 0.85)), 255, thickness=-1)
     preserve_mask = cv2.bitwise_and(preserve_mask, person_bin)

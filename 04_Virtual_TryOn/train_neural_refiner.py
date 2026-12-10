@@ -423,9 +423,12 @@ def prepare_training_cache(
                 if idx_counter % 250 == 0:
                     print(f"  Prepared {idx_counter}/{max_samples} training pairs ...", flush=True)
 
-    # Also export 50 crisp Men's HD garments from CURVTON/sample into HD_Studio/Men!
-    curvton_men = Path(
-        "/home/nabil_darwish/.gemini/antigravity/scratch/AI-Virtual-Fitting-Room/Dataset/Virtual_TryOn/CURVTON/sample/easy/male/cloth_image"
+    # Also export crisp Men's HD garments from CURVTON/sample when present (portable env/relative path)
+    curvton_env = os.environ.get("CURVTON_MEN_DIR")
+    curvton_men = (
+        Path(curvton_env)
+        if curvton_env
+        else PROJECT_ROOT / "Dataset" / "Virtual_TryOn" / "CURVTON" / "sample" / "easy" / "male" / "cloth_image"
     )
     if curvton_men.is_dir():
         for m_idx, png_path in enumerate(sorted(curvton_men.glob("*.png"))[:50]):

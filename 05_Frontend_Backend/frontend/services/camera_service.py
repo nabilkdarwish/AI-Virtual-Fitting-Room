@@ -1,16 +1,24 @@
-"""Thread-safe background webcam capture service with instant start/stop and auto-release."""
+"""Thread-safe background webcam service composing 01_Computer_Vision.CameraManager (DRY)."""
 
 from __future__ import annotations
 
 import atexit
-import os
+import sys
 import threading
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import cv2
 import numpy as np
+
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+TRYON_DIR = PROJECT_ROOT / "04_Virtual_TryOn"
+if str(TRYON_DIR) not in sys.path:
+    sys.path.insert(0, str(TRYON_DIR))
+
+from module_bridges import load_sibling_module  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -27,12 +35,12 @@ class CameraSnapshot:
 
 class CameraStreamService:
     """
-    Background daemon camera capture manager.
+    Background daemon camera manager delegating hardware lifecycle to `01_Computer_Vision.CameraManager`.
 
-    Decouples OpenCV VideoCapture I/O from Streamlit's UI render cycle so:
-    - Clicking Start Mirror opens the webcam immediately (never blocking the rest of the page).
-    - Users can browse garments, drag fit sliders, and switch modes live while streaming.
-    - Closing the browser tab auto-releases `/dev/video0` after `idle_timeout_sec`.
+    Enforces DRY (single owner of webcam open/config/release in Module 01) while adding:
+    - Non-blocking background frame capture so UI widgets & catalog stay 100% responsive.
+    - Gentle CPU pacing (`0.035s`) so laptop fans stay quiet.
+    - Automatic camera release on Stop, `atexit`, or browser idle timeout.
     """
 
     def __init__(
@@ -48,7 +56,7 @@ class CameraStreamService:
         self._idle_timeout_sec = float(idle_timeout_sec)
 
         self._lock = threading.RLock()
-        self._cap: cv2.VideoCapture | None = None
+        self._cam_manager: Any | None = None
         self._thread: threading.Thread | None = None
         self._stop_event = threading.Event()
         self._latest_frame: np.ndarray | None = None
@@ -65,7 +73,8 @@ class CameraStreamService:
     def is_running(self) -> bool:
         with self._lock:
             return (
-                self._cap is not None
+                self._cam_manager is not None
+                and self._cam_manager.is_opened
                 and self._thread is not None
                 and self._thread.is_alive()
                 and not self._stop_event.is_set()
@@ -76,48 +85,48 @@ class CameraStreamService:
         with self._lock:
             return self._last_error
 
-    def _open_capture(self, preferred_index: int) -> tuple[cv2.VideoCapture | None, int, str | None]:
-        candidates = [preferred_index] + [i for i in (0, 1, 2) if i != preferred_index]
-        backends: list[int | None]
-        if os.name == "nt":
-            backends = [cv2.CAP_DSHOW, None]
-        else:
-            backends = [cv2.CAP_V4L2, None]
+    def _open_via_cv_module(self, preferred_index: int) -> tuple[Any | None, int, str | None]:
+        """Delegate camera opening & configuration to Youssef's 01_Computer_Vision.CameraManager."""
+        cam_mod = load_sibling_module("01_Computer_Vision", "camera_manager")
+        cfg_mod = load_sibling_module("01_Computer_Vision", "vision_config")
+        if cam_mod is None or cfg_mod is None:
+            return None, preferred_index, "01_Computer_Vision.CameraManager is unavailable."
 
+        candidates = [preferred_index] + [i for i in (0, 1, 2) if i != preferred_index]
         errors: list[str] = []
         for idx in candidates:
-            for backend in backends:
-                cap = (
-                    cv2.VideoCapture(idx, backend)
-                    if backend is not None
-                    else cv2.VideoCapture(idx)
-                )
-                if not cap.isOpened():
-                    cap.release()
-                    continue
+            vcfg = cfg_mod.VisionConfig(
+                camera_index=idx,
+                frame_width=self._default_width,
+                frame_height=self._default_height,
+                target_fps=self._default_fps,
+                mirror_flip=False,
+            )
+            mgr = cam_mod.CameraManager(config=vcfg)
+            try:
+                mgr.open()
+                # Tune low-latency buffer on underlying capture handle when supported
+                raw_cap = getattr(mgr, "_cap", None)
+                if raw_cap is not None:
+                    try:
+                        raw_cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+                    except Exception:
+                        pass
 
-                # Configure low-latency capture
-                try:
-                    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-                except Exception:
-                    pass
-                cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-                cap.set(cv2.CAP_PROP_FRAME_WIDTH, self._default_width)
-                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self._default_height)
-                cap.set(cv2.CAP_PROP_FPS, self._default_fps)
-
-                # Confirm we can actually read a valid non-empty frame
                 ok, test_frame = False, None
                 for _ in range(5):
-                    ok, test_frame = cap.read()
+                    ok, test_frame = mgr.read_frame()
                     if ok and test_frame is not None and test_frame.size > 0:
                         break
                     time.sleep(0.03)
 
                 if ok and test_frame is not None and test_frame.size > 0:
-                    return cap, idx, None
-                errors.append(f"index {idx} opened but returned empty frames")
-                cap.release()
+                    return mgr, idx, None
+                errors.append(f"camera index {idx} returned empty frames")
+                mgr.release()
+            except Exception as exc:
+                errors.append(f"index {idx}: {exc}")
+                mgr.release()
 
         detail = "; ".join(errors) if errors else "no accessible camera device found"
         return None, preferred_index, f"Unable to access laptop webcam ({detail})."
@@ -130,24 +139,21 @@ class CameraStreamService:
                 return True, None
             self.stop()
 
-            cap, opened_idx, err = self._open_capture(camera_index)
-            if cap is None:
+            mgr, opened_idx, err = self._open_via_cv_module(camera_index)
+            if mgr is None:
                 self._last_error = err
                 return False, err
 
-            # Grab an initial frame immediately so first UI render never sees blank black
-            ok, first_frame = cap.read()
+            ok, first_frame = mgr.read_frame()
             if ok and first_frame is not None and first_frame.size > 0:
                 self._latest_frame = first_frame
                 self._frame_id += 1
                 self._last_frame_ts = time.monotonic()
                 self._resolution = (int(first_frame.shape[1]), int(first_frame.shape[0]))
             else:
-                w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or self._default_width)
-                h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or self._default_height)
-                self._resolution = (w, h)
+                self._resolution = mgr.get_actual_resolution()
 
-            self._cap = cap
+            self._cam_manager = mgr
             self._active_index = opened_idx
             self._last_error = None
             self._stop_event.clear()
@@ -160,31 +166,32 @@ class CameraStreamService:
             return True, None
 
     def _capture_loop(self) -> None:
-        consecutive_failures = 0
         while not self._stop_event.is_set():
             with self._lock:
-                cap = self._cap
+                mgr = self._cam_manager
                 idle_elapsed = time.monotonic() - self._last_consumer_ts
-            if cap is None:
+            if mgr is None:
                 break
             if idle_elapsed > self._idle_timeout_sec:
-                # Auto-release webcam cleanly if browser tab closed
                 self._release_internal(error=None)
                 break
 
-            ok, frame = cap.read()
+            try:
+                ok, frame = mgr.read_frame()
+            except Exception as exc:
+                self._release_internal(error=f"Webcam read error: {exc}")
+                break
+
             if ok and frame is not None and frame.size > 0:
-                consecutive_failures = 0
                 with self._lock:
                     self._latest_frame = frame
                     self._frame_id += 1
                     self._last_frame_ts = time.monotonic()
                     self._resolution = (int(frame.shape[1]), int(frame.shape[0]))
-                # Gentle pacing keeps CPU & laptop fans cool without noticeable latency
+                # Gentle pacing keeps laptop CPU & fans cool
                 time.sleep(0.035)
             else:
-                consecutive_failures += 1
-                if consecutive_failures >= 30:
+                if mgr.should_abort_on_failures():
                     self._release_internal(error="Webcam stream disconnected.")
                     break
                 time.sleep(0.03)
@@ -192,17 +199,17 @@ class CameraStreamService:
     def _release_internal(self, error: str | None) -> None:
         with self._lock:
             self._stop_event.set()
-            if self._cap is not None:
+            if self._cam_manager is not None:
                 try:
-                    self._cap.release()
+                    self._cam_manager.release()
                 except Exception:
                     pass
-                self._cap = None
+                self._cam_manager = None
             if error is not None:
                 self._last_error = error
 
     def stop(self) -> None:
-        """Stop background capture and release the webcam device immediately."""
+        """Stop background capture and release the webcam via Module 01 immediately."""
         self._stop_event.set()
         thread_ref: threading.Thread | None = None
         with self._lock:
@@ -210,12 +217,12 @@ class CameraStreamService:
         if thread_ref is not None and thread_ref.is_alive() and thread_ref is not threading.current_thread():
             thread_ref.join(timeout=1.5)
         with self._lock:
-            if self._cap is not None:
+            if self._cam_manager is not None:
                 try:
-                    self._cap.release()
+                    self._cam_manager.release()
                 except Exception:
                     pass
-                self._cap = None
+                self._cam_manager = None
             self._thread = None
             self._latest_frame = None
 

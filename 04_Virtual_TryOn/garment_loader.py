@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import atexit
+import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -27,32 +29,52 @@ except ImportError:
 
 _GARMENT_MODEL_SEGMENTER: Any | None = None
 _GARMENT_MODEL_SEGMENTER_FAILED: bool = False
+_GARMENT_SEG_LOCK = threading.Lock()
+
+
+def _close_garment_segmenter() -> None:
+    global _GARMENT_MODEL_SEGMENTER
+    with _GARMENT_SEG_LOCK:
+        if _GARMENT_MODEL_SEGMENTER is not None:
+            try:
+                _GARMENT_MODEL_SEGMENTER.close()
+            except Exception:
+                pass
+            _GARMENT_MODEL_SEGMENTER = None
+
+
+atexit.register(_close_garment_segmenter)
 
 
 def _get_garment_multiclass_segmenter() -> Any | None:
-    """Lazily initialize MediaPipe multiclass segmenter to strip human models from catalog photos."""
+    """Thread-safe lazy initializer for MediaPipe multiclass segmenter (catalog model stripping)."""
     global _GARMENT_MODEL_SEGMENTER, _GARMENT_MODEL_SEGMENTER_FAILED
     if _GARMENT_MODEL_SEGMENTER_FAILED:
         return None
     if _GARMENT_MODEL_SEGMENTER is not None:
         return _GARMENT_MODEL_SEGMENTER
-    model_path = Path(DEFAULT_MULTICLASS_SEG_MODEL)
-    if not model_path.is_file():
-        return None
-    try:
-        from mediapipe.tasks.python import BaseOptions, vision
+    with _GARMENT_SEG_LOCK:
+        if _GARMENT_MODEL_SEGMENTER_FAILED:
+            return None
+        if _GARMENT_MODEL_SEGMENTER is not None:
+            return _GARMENT_MODEL_SEGMENTER
+        model_path = Path(DEFAULT_MULTICLASS_SEG_MODEL)
+        if not model_path.is_file():
+            return None
+        try:
+            from mediapipe.tasks.python import BaseOptions, vision
 
-        options = vision.ImageSegmenterOptions(
-            base_options=BaseOptions(model_asset_path=str(model_path.resolve())),
-            running_mode=vision.RunningMode.IMAGE,
-            output_confidence_masks=False,
-            output_category_mask=True,
-        )
-        _GARMENT_MODEL_SEGMENTER = vision.ImageSegmenter.create_from_options(options)
-        return _GARMENT_MODEL_SEGMENTER
-    except Exception:
-        _GARMENT_MODEL_SEGMENTER_FAILED = True
-        return None
+            options = vision.ImageSegmenterOptions(
+                base_options=BaseOptions(model_asset_path=str(model_path.resolve())),
+                running_mode=vision.RunningMode.IMAGE,
+                output_confidence_masks=False,
+                output_category_mask=True,
+            )
+            _GARMENT_MODEL_SEGMENTER = vision.ImageSegmenter.create_from_options(options)
+            return _GARMENT_MODEL_SEGMENTER
+        except Exception:
+            _GARMENT_MODEL_SEGMENTER_FAILED = True
+            return None
 
 
 def _strip_human_model_if_present(

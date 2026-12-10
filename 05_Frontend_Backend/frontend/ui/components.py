@@ -206,6 +206,8 @@ def render_collection_grid(
             name = repo.display_name(item)
             color_txt = str(item.get("color") or "—")
             dept_txt = str(item.get("target_category") or "—")
+            type_txt = str(item.get("clothing_type") or "Tops")
+            hd_tag = " · HD" if item.get("is_hd") else ""
 
             with card:
                 frame_cls = "catalog-frame active" if is_selected else "catalog-frame"
@@ -218,7 +220,7 @@ def render_collection_grid(
                     f"""
                     <div class="{frame_cls}">{img_html}</div>
                     <div class="catalog-title" title="{html.escape(name)}">{html.escape(name)}</div>
-                    <div class="catalog-meta">{html.escape(dept_txt)} · {html.escape(color_txt)}</div>
+                    <div class="catalog-meta">{html.escape(dept_txt)} · {html.escape(type_txt)} · {html.escape(color_txt)}{hd_tag}</div>
                     """,
                     unsafe_allow_html=True,
                 )

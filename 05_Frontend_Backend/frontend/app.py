@@ -14,7 +14,11 @@ import json
 import sys
 from pathlib import Path
 
+import cv2
 import streamlit as st
+
+# Keep OpenCV threading modest so laptop CPU & fans stay cool and quiet
+cv2.setNumThreads(2)
 
 FRONTEND_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = FRONTEND_DIR.parents[1]
@@ -50,7 +54,7 @@ def get_tryon_service() -> TryOnService:
 
 @st.cache_resource(show_spinner=False)
 def get_camera_service() -> CameraStreamService:
-    return CameraStreamService(default_width=1280, default_height=720, default_fps=30)
+    return CameraStreamService(default_width=640, default_height=480, default_fps=20)
 
 
 @st.cache_resource(show_spinner=False)
@@ -139,15 +143,17 @@ with st.sidebar:
 
     st.markdown('<div class="sidebar-section-label">Filter Collection</div>', unsafe_allow_html=True)
     departments = catalog_repo.list_departments()
-    dept_options = ["All", *departments]
-    default_dept_idx = dept_options.index("HD Studio") if "HD Studio" in dept_options else 0
-    selected_department = st.selectbox("Department", dept_options, index=default_dept_idx)
+    selected_department = st.selectbox("Category (Men / Women / Boys / Girls)", ["All", *departments], index=0)
 
-    selected_type = st.selectbox("Category", ["All", *catalog_repo.list_types(selected_department)])
-    selected_color = st.selectbox("Color", ["All colors", *catalog_repo.list_colors(selected_department)])
-    search_text = st.text_input("Search", placeholder="Shirt, polo, studio...")
+    selected_type = st.selectbox("Clothing Type", ["All", *catalog_repo.list_types(selected_department)])
+    selected_color = st.selectbox(
+        "Color",
+        ["All colors", *catalog_repo.list_colors(selected_department, selected_type)],
+    )
+    hd_only = st.checkbox("HD Studio pieces only", value=False)
+    search_text = st.text_input("Search", placeholder="Shirt, polo, navy, blazer...")
 
-    filter_sig = (selected_department, selected_type, selected_color, search_text.strip())
+    filter_sig = (selected_department, selected_type, selected_color, hd_only, search_text.strip())
     if filter_sig != st.session_state.filter_signature:
         st.session_state.filter_signature = filter_sig
         st.session_state.catalog_page = 0
@@ -287,8 +293,13 @@ if studio_mode == "Live Mirror":
             st.markdown('<h2 class="section-heading">Fitting Mirror</h2>', unsafe_allow_html=True)
 
             if st.session_state.live_mirror_running and camera_service.is_running:
+                live_cfg = (
+                    TryOnConfig(**{**session_config.to_dict(), "engine_mode": "fast_warp"}).validate()
+                    if session_config.engine_mode == "ai_enhanced"
+                    else session_config
+                )
 
-                @st.fragment(run_every=0.09)
+                @st.fragment(run_every=0.18)
                 def _live_mirror_stream() -> None:
                     snap = camera_service.read_latest()
                     if not snap.is_running:
@@ -305,7 +316,7 @@ if studio_mode == "Live Mirror":
                         garment_key=active_garment.key,
                         garment_source=active_garment.source,
                         clothing_type=active_garment.clothing_type,
-                        config=session_config,
+                        config=live_cfg,
                         fast_live_seg=fast_live_seg,
                         show_pose=bool(st.session_state.live_show_pose),
                     )
@@ -584,5 +595,6 @@ if studio_mode != "Model & Analytics":
         clothing_type=selected_type,
         color=selected_color,
         query=search_text,
+        hd_only=hd_only,
     )
     render_collection_grid(catalog_repo, filtered_items, page_size=18, cols_per_row=6)

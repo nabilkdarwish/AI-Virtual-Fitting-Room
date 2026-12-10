@@ -1,19 +1,71 @@
-"""Catalog repository unifying crisp HD Studio pieces and the Fashion Catalog metadata."""
+"""Catalog repository unifying curated HD Studio garments and Fashion Catalog metadata."""
 
 from __future__ import annotations
 
 import base64
 import json
+import re
 from pathlib import Path
 from typing import Any
 
+_BAD_SUBCATEGORIES = {"innerwear", "loungewear and nightwear", "saree"}
+_BAD_ARTICLE_TYPES = {
+    "bra",
+    "briefs",
+    "boxers",
+    "innerwear vests",
+    "camisoles",
+    "night suits",
+    "bath robe",
+    "lounge pants",
+    "shorts",
+    "leggings",
+    "tights",
+    "sarees",
+    "dupatta",
+    "swimwear",
+    "trunk",
+    "trunks",
+    "babydolls",
+    "shapewear",
+    "lingerie",
+    "stockings",
+    "robe",
+    "nightdress",
+    "lounge shorts",
+    "capris",
+}
+_BAD_NAME_RE = re.compile(
+    r"\b(bra|bras|brief|briefs|boxer|boxers|trunk|trunks|panties|panty|lingerie|underwear|innerwear|"
+    r"bikini|swimwear|swimsuit|swim|thong|camisole|cami|babydoll|nightdress|nighty|nightie|nightwear|"
+    r"shapewear|corset|bustier|bralette|chemise|slip|slips|loungewear|sleepwear|sando|halter|"
+    r"strapless|tube|spaghetti|mini\s*skirt|crop\s*top|backless|off\s*shoulder|bodysuit|leotard|"
+    r"stockings|tights|leggings|socks|thermal|undershirt|underpant|jockstrap|robe|pyjama|pajama|"
+    r"shorts|vest|saree|dupatta|capri|capris)\b",
+    re.IGNORECASE,
+)
+
+
+def is_appropriate_garment(item: dict[str, Any]) -> bool:
+    """Enforce modesty & appropriateness filter excluding innerwear, swimwear, and revealing items."""
+    sub = str(item.get("sub_category", "")).strip().lower()
+    art = str(item.get("article_type", "")).strip().lower()
+    name = str(item.get("product_name", ""))
+    if sub in _BAD_SUBCATEGORIES or art in _BAD_ARTICLE_TYPES:
+        return False
+    if _BAD_NAME_RE.search(name):
+        return False
+    return True
+
 
 class CatalogRepository:
-    """Read-only catalog access with path-traversal protection and fast filtering."""
+    """Read-only catalog access with modesty filtering, path safety, and fast category queries."""
 
     def __init__(self, project_root: Path) -> None:
         self.project_root = project_root.resolve()
-        self.hd_catalog_file = self.project_root / "Dataset" / "Catalog" / "HD_Studio" / "hd_studio_catalog.json"
+        self.hd_catalog_file = (
+            self.project_root / "Dataset" / "Catalog" / "HD_Studio" / "hd_studio_catalog.json"
+        )
         self.base_catalog_file = self.project_root / "Dataset" / "Catalog" / "catalog_metadata.json"
         self._items: list[dict[str, Any]] = []
         self._by_id: dict[str, dict[str, Any]] = {}
@@ -31,12 +83,16 @@ class CatalogRepository:
             except (OSError, json.JSONDecodeError):
                 continue
 
-        # Deduplicate while preserving HD Studio items first
+        # Deduplicate while keeping verified HD pieces first & filtering out innerwear/inappropriate items
         seen: set[str] = set()
         unique: list[dict[str, Any]] = []
         for item in items:
             pid = str(item.get("product_id", ""))
             if not pid or pid in seen:
+                continue
+            if not is_appropriate_garment(item):
+                continue
+            if self.resolve_image_path(item) is None:
                 continue
             seen.add(pid)
             unique.append(item)
@@ -67,22 +123,29 @@ class CatalogRepository:
         return candidate if candidate.is_file() else None
 
     def list_departments(self) -> list[str]:
-        raw = {str(item.get("target_category", "Other")) for item in self._items}
-        # Surface "HD Studio" first whenever available
-        ordered = []
-        if "HD Studio" in raw:
-            ordered.append("HD Studio")
-            raw.remove("HD Studio")
-        ordered.extend(sorted(raw))
+        preferred = ["Men", "Women", "Boys", "Girls"]
+        present = {str(item.get("target_category", "Other")) for item in self._items}
+        ordered = [d for d in preferred if d in present]
+        for extra in sorted(present):
+            if extra not in ordered:
+                ordered.append(extra)
         return ordered
 
     def list_types(self, department: str) -> list[str]:
-        subset = self._items if department == "All" else [i for i in self._items if i.get("target_category") == department]
+        subset = (
+            self._items
+            if department == "All"
+            else [i for i in self._items if i.get("target_category") == department]
+        )
         return sorted({str(i.get("clothing_type", "Other")) for i in subset})
 
-    def list_colors(self, department: str) -> list[str]:
-        subset = self._items if department == "All" else [i for i in self._items if i.get("target_category") == department]
-        return sorted({str(i.get("color", "Other")) for i in subset})
+    def list_colors(self, department: str, clothing_type: str = "All") -> list[str]:
+        subset = self._items
+        if department != "All":
+            subset = [i for i in subset if i.get("target_category") == department]
+        if clothing_type != "All":
+            subset = [i for i in subset if i.get("clothing_type") == clothing_type]
+        return sorted({str(i.get("color", "Other")) for i in subset if i.get("color")})
 
     def filter_items(
         self,
@@ -91,6 +154,7 @@ class CatalogRepository:
         clothing_type: str = "All",
         color: str = "All colors",
         query: str = "",
+        hd_only: bool = False,
     ) -> list[dict[str, Any]]:
         q = query.strip().casefold()
         out: list[dict[str, Any]] = []
@@ -101,8 +165,14 @@ class CatalogRepository:
                 continue
             if color != "All colors" and item.get("color") != color:
                 continue
+            if hd_only and not bool(item.get("is_hd", False)):
+                continue
             if q:
-                hay = f"{self.display_name(item)} {item.get('product_id', '')} {item.get('color', '')}".casefold()
+                hay = (
+                    f"{self.display_name(item)} {item.get('product_id', '')} "
+                    f"{item.get('target_category', '')} {item.get('clothing_type', '')} "
+                    f"{item.get('color', '')}"
+                ).casefold()
                 if q not in hay:
                     continue
             out.append(item)

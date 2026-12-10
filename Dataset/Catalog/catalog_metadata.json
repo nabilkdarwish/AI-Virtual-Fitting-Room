@@ -108,18 +108,6 @@
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
-    "product_id": "51832",
-    "product_name": "Bwitch Beige Full-Coverage Bra BW335",
-    "target_category": "Women",
-    "clothing_type": "Other",
-    "sub_category": "Innerwear",
-    "article_type": "Bra",
-    "color": "Beige",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Women/Other/51832.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
     "product_id": "13089",
     "product_name": "ADIDAS Men Lfc Auth Hood Grey Sweatshirts",
     "target_category": "Men",
@@ -228,30 +216,6 @@
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
-    "product_id": "18005",
-    "product_name": "Puma Men Long Logo Black Bermuda",
-    "target_category": "Men",
-    "clothing_type": "Bottoms",
-    "sub_category": "Bottomwear",
-    "article_type": "Shorts",
-    "color": "Black",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Men/Bottoms/18005.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
-    "product_id": "17871",
-    "product_name": "Levis Men Boxer Maroon Brief",
-    "target_category": "Men",
-    "clothing_type": "Other",
-    "sub_category": "Innerwear",
-    "article_type": "Briefs",
-    "color": "Maroon",
-    "season": "Winter",
-    "image_path": "Dataset/Catalog/Men/Other/17871.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
     "product_id": "9452",
     "product_name": "John Miller Men Stripes White Red Shirts",
     "target_category": "Men",
@@ -273,18 +237,6 @@
     "color": "Brown",
     "season": "Summer",
     "image_path": "Dataset/Catalog/Women/Tops/45856.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
-    "product_id": "32138",
-    "product_name": "Playboy Men Blue Titanium Briefs",
-    "target_category": "Men",
-    "clothing_type": "Other",
-    "sub_category": "Innerwear",
-    "article_type": "Briefs",
-    "color": "Blue",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Men/Other/32138.jpg",
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
@@ -336,18 +288,6 @@
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
-    "product_id": "59607",
-    "product_name": "FNF Pink & Grey Wedding Collection Sari",
-    "target_category": "Women",
-    "clothing_type": "Other",
-    "sub_category": "Saree",
-    "article_type": "Sarees",
-    "color": "Grey",
-    "season": "Fall",
-    "image_path": "Dataset/Catalog/Women/Other/59607.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
     "product_id": "15528",
     "product_name": "Puma Men Scribble Black Tshirts",
     "target_category": "Men",
@@ -357,18 +297,6 @@
     "color": "Black",
     "season": "Fall",
     "image_path": "Dataset/Catalog/Men/Tops/15528.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
-    "product_id": "54924",
-    "product_name": "Do U Speak Green Men Blue Shorts",
-    "target_category": "Men",
-    "clothing_type": "Bottoms",
-    "sub_category": "Bottomwear",
-    "article_type": "Shorts",
-    "color": "Blue",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Men/Bottoms/54924.jpg",
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
@@ -444,18 +372,6 @@
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
-    "product_id": "17885",
-    "product_name": "Levis Men Comfort Style Grey Innerwear Vest",
-    "target_category": "Men",
-    "clothing_type": "Other",
-    "sub_category": "Innerwear",
-    "article_type": "Innerwear Vests",
-    "color": "Grey",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Men/Other/17885.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
     "product_id": "58513",
     "product_name": "Tonga Women Maroon Top",
     "target_category": "Women",
@@ -492,30 +408,6 @@
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
-    "product_id": "25349",
-    "product_name": "Levis Men Red Brief",
-    "target_category": "Men",
-    "clothing_type": "Other",
-    "sub_category": "Innerwear",
-    "article_type": "Briefs",
-    "color": "Red",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Men/Other/25349.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
-    "product_id": "55802",
-    "product_name": "SDL by Sweet Dreams Women Green Printed Night Suit S11-3124",
-    "target_category": "Women",
-    "clothing_type": "Other",
-    "sub_category": "Loungewear and Nightwear",
-    "article_type": "Night suits",
-    "color": "White",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Women/Other/55802.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
     "product_id": "29584",
     "product_name": "Indigo Nation Men Printed Black T-shirt",
     "target_category": "Men",
@@ -525,18 +417,6 @@
     "color": "Black",
     "season": "Summer",
     "image_path": "Dataset/Catalog/Men/Tops/29584.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
-    "product_id": "28456",
-    "product_name": "Urban Yoga Women Blue Skirt With Leggings",
-    "target_category": "Women",
-    "clothing_type": "Bottoms",
-    "sub_category": "Bottomwear",
-    "article_type": "Skirts",
-    "color": "Blue",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Women/Bottoms/28456.jpg",
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
@@ -585,18 +465,6 @@
     "color": "White",
     "season": "Fall",
     "image_path": "Dataset/Catalog/Men/Tops/59297.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
-    "product_id": "28032",
-    "product_name": "Jockey ELANCE Men Bikini White Brief 1005",
-    "target_category": "Men",
-    "clothing_type": "Other",
-    "sub_category": "Innerwear",
-    "article_type": "Briefs",
-    "color": "White",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Men/Other/28032.jpg",
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
@@ -720,18 +588,6 @@
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
-    "product_id": "50587",
-    "product_name": "Chromozome Men Grey Briefs",
-    "target_category": "Men",
-    "clothing_type": "Other",
-    "sub_category": "Innerwear",
-    "article_type": "Briefs",
-    "color": "Grey",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Men/Other/50587.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
     "product_id": "17240",
     "product_name": "U.S. Polo Assn. Men Stripes Black  Polo Tshirt",
     "target_category": "Men",
@@ -768,18 +624,6 @@
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
-    "product_id": "30462",
-    "product_name": "Lovable Women All Day Long Black Bra",
-    "target_category": "Women",
-    "clothing_type": "Other",
-    "sub_category": "Innerwear",
-    "article_type": "Bra",
-    "color": "Black",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Women/Other/30462.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
     "product_id": "10065",
     "product_name": "Puma Men ducati logo tee Yellow Tshirts",
     "target_category": "Men",
@@ -789,18 +633,6 @@
     "color": "Yellow",
     "season": "Fall",
     "image_path": "Dataset/Catalog/Men/Tops/10065.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
-    "product_id": "25382",
-    "product_name": "Levis Men White Innerwear Vest",
-    "target_category": "Men",
-    "clothing_type": "Other",
-    "sub_category": "Innerwear",
-    "article_type": "Innerwear Vests",
-    "color": "White",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Men/Other/25382.jpg",
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
@@ -825,18 +657,6 @@
     "color": "Navy Blue",
     "season": "Fall",
     "image_path": "Dataset/Catalog/Men/Tops/10859.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
-    "product_id": "59638",
-    "product_name": "FNF Green Wedding Collection Sari",
-    "target_category": "Women",
-    "clothing_type": "Other",
-    "sub_category": "Saree",
-    "article_type": "Sarees",
-    "color": "Green",
-    "season": "Fall",
-    "image_path": "Dataset/Catalog/Women/Other/59638.jpg",
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
@@ -972,42 +792,6 @@
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
-    "product_id": "15341",
-    "product_name": "Nike Women Solid Pink Shorts",
-    "target_category": "Women",
-    "clothing_type": "Bottoms",
-    "sub_category": "Bottomwear",
-    "article_type": "Shorts",
-    "color": "Pink",
-    "season": "Fall",
-    "image_path": "Dataset/Catalog/Women/Bottoms/15341.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
-    "product_id": "52486",
-    "product_name": "Red Rose Maroon Camisole",
-    "target_category": "Women",
-    "clothing_type": "Other",
-    "sub_category": "Innerwear",
-    "article_type": "Camisoles",
-    "color": "Maroon",
-    "season": "Winter",
-    "image_path": "Dataset/Catalog/Women/Other/52486.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
-    "product_id": "53554",
-    "product_name": "Probase Multicoloured Printed Boxers",
-    "target_category": "Men",
-    "clothing_type": "Other",
-    "sub_category": "Innerwear",
-    "article_type": "Boxers",
-    "color": "Multi",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Men/Other/53554.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
     "product_id": "14293",
     "product_name": "Classic Polo Men Stripes Blue Tshirts",
     "target_category": "Men",
@@ -1092,18 +876,6 @@
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
-    "product_id": "12164",
-    "product_name": "Aurelia Women Voile Orange Dupatta",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Dupatta",
-    "color": "Orange",
-    "season": "Fall",
-    "image_path": "Dataset/Catalog/Women/Tops/12164.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
     "product_id": "17624",
     "product_name": "ADIDAS Men Solid Navy Blue Track Pant",
     "target_category": "Men",
@@ -1113,42 +885,6 @@
     "color": "Navy Blue",
     "season": "Fall",
     "image_path": "Dataset/Catalog/Men/Bottoms/17624.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
-    "product_id": "47154",
-    "product_name": "Gini and Jony Girls Black Capris",
-    "target_category": "Girls",
-    "clothing_type": "Bottoms",
-    "sub_category": "Bottomwear",
-    "article_type": "Capris",
-    "color": "Black",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Girls/Bottoms/47154.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
-    "product_id": "51031",
-    "product_name": "Enamor White Bra",
-    "target_category": "Women",
-    "clothing_type": "Other",
-    "sub_category": "Innerwear",
-    "article_type": "Bra",
-    "color": "White",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Women/Other/51031.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
-    "product_id": "13284",
-    "product_name": "Gini and Jony Kids Boys Solid Black Shorts",
-    "target_category": "Men",
-    "clothing_type": "Bottoms",
-    "sub_category": "Bottomwear",
-    "article_type": "Shorts",
-    "color": "Black",
-    "season": "Fall",
-    "image_path": "Dataset/Catalog/Men/Bottoms/13284.jpg",
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
@@ -1272,18 +1008,6 @@
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
-    "product_id": "52472",
-    "product_name": "Red Rose Women White & Pink Polka Dot Print Bath Robe",
-    "target_category": "Women",
-    "clothing_type": "Other",
-    "sub_category": "Loungewear and Nightwear",
-    "article_type": "Bath Robe",
-    "color": "Pink",
-    "season": "Winter",
-    "image_path": "Dataset/Catalog/Women/Other/52472.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
     "product_id": "50325",
     "product_name": "Aurelia Women Navy Blue Kurta",
     "target_category": "Women",
@@ -1392,18 +1116,6 @@
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
-    "product_id": "28831",
-    "product_name": "Enamor Women Pack of 3 Mid-Rise Bikini Brief",
-    "target_category": "Women",
-    "clothing_type": "Other",
-    "sub_category": "Innerwear",
-    "article_type": "Briefs",
-    "color": "Brown",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Women/Other/28831.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
     "product_id": "13270",
     "product_name": "Palm Tree Kids Girls Printed White Tops",
     "target_category": "Women",
@@ -1464,30 +1176,6 @@
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
-    "product_id": "30496",
-    "product_name": "Lovable Women Fiona Purple Bra",
-    "target_category": "Women",
-    "clothing_type": "Other",
-    "sub_category": "Innerwear",
-    "article_type": "Bra",
-    "color": "Purple",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Women/Other/30496.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
-    "product_id": "27421",
-    "product_name": "Jockey Women Blue Lounge Pants",
-    "target_category": "Women",
-    "clothing_type": "Bottoms",
-    "sub_category": "Loungewear and Nightwear",
-    "article_type": "Lounge Pants",
-    "color": "Blue",
-    "season": "Winter",
-    "image_path": "Dataset/Catalog/Women/Bottoms/27421.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
     "product_id": "33213",
     "product_name": "Sepia Women Printed Magenta Top",
     "target_category": "Women",
@@ -1509,18 +1197,6 @@
     "color": "Olive",
     "season": "Summer",
     "image_path": "Dataset/Catalog/Women/Tops/39729.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
-    "product_id": "56684",
-    "product_name": "Fabindia Beige & Maroon Mull Printed Saree",
-    "target_category": "Women",
-    "clothing_type": "Other",
-    "sub_category": "Saree",
-    "article_type": "Sarees",
-    "color": "Beige",
-    "season": "Fall",
-    "image_path": "Dataset/Catalog/Women/Other/56684.jpg",
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
@@ -1584,18 +1260,6 @@
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
-    "product_id": "54923",
-    "product_name": "Do u speak Green Girls Olive 3/4 Pant",
-    "target_category": "Girls",
-    "clothing_type": "Bottoms",
-    "sub_category": "Bottomwear",
-    "article_type": "Capris",
-    "color": "Olive",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Girls/Bottoms/54923.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
     "product_id": "40947",
     "product_name": "Gini and Jony Boys Core Red T-shirt",
     "target_category": "Boys",
@@ -1632,18 +1296,6 @@
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
-    "product_id": "47153",
-    "product_name": "Gini and Jony Girls Pink Capris",
-    "target_category": "Girls",
-    "clothing_type": "Bottoms",
-    "sub_category": "Bottomwear",
-    "article_type": "Capris",
-    "color": "Pink",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Girls/Bottoms/47153.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
     "product_id": "40144",
     "product_name": "Gini and Jony Girls Pretty Blossom Pink Top",
     "target_category": "Girls",
@@ -1677,18 +1329,6 @@
     "color": "White",
     "season": "Fall",
     "image_path": "Dataset/Catalog/Girls/Tops/23624.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
-    "product_id": "34693",
-    "product_name": "Allen Solly Kids Girls Poplin Pink Shorts",
-    "target_category": "Girls",
-    "clothing_type": "Bottoms",
-    "sub_category": "Bottomwear",
-    "article_type": "Shorts",
-    "color": "Pink",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Girls/Bottoms/34693.jpg",
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
@@ -1872,18 +1512,6 @@
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
-    "product_id": "31116",
-    "product_name": "Gini and Jony Boys Grey Shorts",
-    "target_category": "Boys",
-    "clothing_type": "Bottoms",
-    "sub_category": "Bottomwear",
-    "article_type": "Shorts",
-    "color": "Grey",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Boys/Bottoms/31116.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
     "product_id": "15575",
     "product_name": "Chhota Bheem Kids Boys Best Friends Group TShirt",
     "target_category": "Boys",
@@ -1920,18 +1548,6 @@
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
-    "product_id": "34054",
-    "product_name": "Palm Tree Boys Washed Blue 3/4 Length Pants",
-    "target_category": "Boys",
-    "clothing_type": "Bottoms",
-    "sub_category": "Bottomwear",
-    "article_type": "Capris",
-    "color": "Blue",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Boys/Bottoms/34054.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
     "product_id": "33271",
     "product_name": "Gini and Jony Girls Red Skirt",
     "target_category": "Girls",
@@ -1944,18 +1560,6 @@
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
-    "product_id": "41007",
-    "product_name": "Gini and Jony Girls Woven Navy Blue Shorts",
-    "target_category": "Girls",
-    "clothing_type": "Bottoms",
-    "sub_category": "Bottomwear",
-    "article_type": "Shorts",
-    "color": "Navy Blue",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Girls/Bottoms/41007.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
     "product_id": "40922",
     "product_name": "Gini and Jony Boys Rodeo Blue Jacket",
     "target_category": "Boys",
@@ -1965,18 +1569,6 @@
     "color": "Blue",
     "season": "Summer",
     "image_path": "Dataset/Catalog/Boys/Tops/40922.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
-    "product_id": "29176",
-    "product_name": "United Colors of Benetton Boys Khaki Shorts",
-    "target_category": "Boys",
-    "clothing_type": "Bottoms",
-    "sub_category": "Bottomwear",
-    "article_type": "Shorts",
-    "color": "Khaki",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Boys/Bottoms/29176.jpg",
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
@@ -2016,18 +1608,6 @@
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
-    "product_id": "41000",
-    "product_name": "Gini and Jony Girls Woven Blue Shorts",
-    "target_category": "Girls",
-    "clothing_type": "Bottoms",
-    "sub_category": "Bottomwear",
-    "article_type": "Shorts",
-    "color": "Blue",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Girls/Bottoms/41000.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
     "product_id": "8378",
     "product_name": "Doodle Girl's Princess Lime Kidswear",
     "target_category": "Girls",
@@ -2037,30 +1617,6 @@
     "color": "Green",
     "season": "Fall",
     "image_path": "Dataset/Catalog/Girls/Tops/8378.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
-    "product_id": "39328",
-    "product_name": "Gini and Jony Girls Green Shorts",
-    "target_category": "Girls",
-    "clothing_type": "Bottoms",
-    "sub_category": "Bottomwear",
-    "article_type": "Shorts",
-    "color": "Green",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Girls/Bottoms/39328.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
-    "product_id": "34053",
-    "product_name": "Gini and Jony Boys Yellow 3/4 Length Pants",
-    "target_category": "Boys",
-    "clothing_type": "Bottoms",
-    "sub_category": "Bottomwear",
-    "article_type": "Capris",
-    "color": "Yellow",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Boys/Bottoms/34053.jpg",
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
@@ -2109,18 +1665,6 @@
     "color": "Red",
     "season": "Summer",
     "image_path": "Dataset/Catalog/Boys/Tops/37622.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
-    "product_id": "40126",
-    "product_name": "Gini and Jony Boys Boxer White Shorts",
-    "target_category": "Boys",
-    "clothing_type": "Bottoms",
-    "sub_category": "Bottomwear",
-    "article_type": "Shorts",
-    "color": "White",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Boys/Bottoms/40126.jpg",
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
@@ -2244,18 +1788,6 @@
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
-    "product_id": "30603",
-    "product_name": "Nike Boys Basketball Red Shorts",
-    "target_category": "Boys",
-    "clothing_type": "Bottoms",
-    "sub_category": "Bottomwear",
-    "article_type": "Shorts",
-    "color": "Maroon",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Boys/Bottoms/30603.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
     "product_id": "8371",
     "product_name": "Doodle Girl's Dont Worry Hippie Yellow Teen Kidswear",
     "target_category": "Girls",
@@ -2268,18 +1800,6 @@
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
-    "product_id": "39321",
-    "product_name": "Gini and Jony Girls Blue Capris",
-    "target_category": "Girls",
-    "clothing_type": "Bottoms",
-    "sub_category": "Bottomwear",
-    "article_type": "Capris",
-    "color": "Blue",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Girls/Bottoms/39321.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
     "product_id": "41009",
     "product_name": "Gini and Jony Girls Woven Navy Blue Jeans",
     "target_category": "Girls",
@@ -2289,18 +1809,6 @@
     "color": "Navy Blue",
     "season": "Summer",
     "image_path": "Dataset/Catalog/Girls/Bottoms/41009.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
-    "product_id": "39745",
-    "product_name": "Gini Jony Boys Blue Shorts",
-    "target_category": "Boys",
-    "clothing_type": "Bottoms",
-    "sub_category": "Bottomwear",
-    "article_type": "Shorts",
-    "color": "Blue",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Boys/Bottoms/39745.jpg",
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {
@@ -2337,30 +1845,6 @@
     "color": "Red",
     "season": "Summer",
     "image_path": "Dataset/Catalog/Boys/Tops/34096.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
-    "product_id": "31180",
-    "product_name": "Gini and Jony Kids Leggings",
-    "target_category": "Girls",
-    "clothing_type": "Bottoms",
-    "sub_category": "Bottomwear",
-    "article_type": "Leggings",
-    "color": "White",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Girls/Bottoms/31180.jpg",
-    "dataset_source": "ashraq/fashion-product-images-small"
-  },
-  {
-    "product_id": "39319",
-    "product_name": "Gini and Jony Boys Beige Shorts",
-    "target_category": "Boys",
-    "clothing_type": "Bottoms",
-    "sub_category": "Bottomwear",
-    "article_type": "Shorts",
-    "color": "Beige",
-    "season": "Summer",
-    "image_path": "Dataset/Catalog/Boys/Bottoms/39319.jpg",
     "dataset_source": "ashraq/fashion-product-images-small"
   },
   {

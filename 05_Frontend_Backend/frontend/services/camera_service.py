@@ -37,10 +37,10 @@ class CameraStreamService:
 
     def __init__(
         self,
-        default_width: int = 1280,
-        default_height: int = 720,
-        default_fps: int = 30,
-        idle_timeout_sec: float = 45.0,
+        default_width: int = 640,
+        default_height: int = 480,
+        default_fps: int = 20,
+        idle_timeout_sec: float = 40.0,
     ) -> None:
         self._default_width = int(default_width)
         self._default_height = int(default_height)
@@ -180,12 +180,14 @@ class CameraStreamService:
                     self._frame_id += 1
                     self._last_frame_ts = time.monotonic()
                     self._resolution = (int(frame.shape[1]), int(frame.shape[0]))
+                # Gentle pacing keeps CPU & laptop fans cool without noticeable latency
+                time.sleep(0.035)
             else:
                 consecutive_failures += 1
                 if consecutive_failures >= 30:
                     self._release_internal(error="Webcam stream disconnected.")
                     break
-                time.sleep(0.02)
+                time.sleep(0.03)
 
     def _release_internal(self, error: str | None) -> None:
         with self._lock:

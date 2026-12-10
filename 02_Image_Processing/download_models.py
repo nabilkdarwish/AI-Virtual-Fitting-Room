@@ -18,6 +18,11 @@ MODELS: dict[str, str] = {
         "image_segmenter/selfie_multiclass_256x256/float32/latest/"
         "selfie_multiclass_256x256.tflite"
     ),
+    "pose_landmarker_full.task": (
+        "https://storage.googleapis.com/mediapipe-models/"
+        "pose_landmarker/pose_landmarker_full/float16/latest/"
+        "pose_landmarker_full.task"
+    ),
 }
 
 

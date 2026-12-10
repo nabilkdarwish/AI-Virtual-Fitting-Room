@@ -73,6 +73,7 @@ def test_full_pipeline_integrates_cv_image_processing_and_tryon() -> None:
     garment_rgb = _make_catalog_shirt()
 
     cfg = TryOnConfig(
+        engine_mode="fast_warp",
         warping_method="tps",
         blend_mode="feathered",
         segmentation_method="otsu",  # Deterministic & fast without requiring TFLite weights
@@ -158,8 +159,8 @@ def test_atomic_config_update_and_concurrent_multi_session_safety() -> None:
         assert engine.config.fit_scale_multiplier == 1.0
 
         # Simulate two users/tabs calling the shared engine concurrently with distinct configs
-        cfg_a = TryOnConfig(warping_method="tps", blend_mode="feathered", segmentation_method="otsu")
-        cfg_b = TryOnConfig(warping_method="affine", blend_mode="alpha", segmentation_method="otsu")
+        cfg_a = TryOnConfig(engine_mode="fast_warp", warping_method="tps", blend_mode="feathered", segmentation_method="otsu")
+        cfg_b = TryOnConfig(engine_mode="fast_warp", warping_method="affine", blend_mode="alpha", segmentation_method="otsu")
 
         def run_session(cfg: TryOnConfig, n_runs: int) -> list[str]:
             modes = []

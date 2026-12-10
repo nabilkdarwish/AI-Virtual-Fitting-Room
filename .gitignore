@@ -91,4 +91,7 @@ Dataset/Catalog/*/*/*.jpg
 Dataset/Catalog/*/*.jpg
 Dataset/Virtual_TryOn/CURVTON/sample/*
 Dataset/Virtual_TryOn/VITON_HD/*
+Dataset/Virtual_TryOn/VITON_HD_Parquet/
+Dataset/.hf_cache/
+Dataset/.torch_cache/
 !Dataset/Virtual_TryOn/VITON_HD/README.md

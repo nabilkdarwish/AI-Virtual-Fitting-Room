@@ -1,0 +1,155 @@
+{
+  "model": "TryOnRefinerUNet (Attention Residual U-Net + Learned Composition Mask)",
+  "trainable_params": 1696492,
+  "device": "cuda",
+  "gpu_name": "Quadro T2000",
+  "dataset_splits": {
+    "train": 2400,
+    "val": 300,
+    "test": 300
+  },
+  "anti_overfitting": {
+    "dropout2d": 0.15,
+    "weight_decay": 0.0002,
+    "augmentations": [
+      "horizontal_flip",
+      "photometric_lighting_jitter",
+      "warp_affine_perturbation"
+    ],
+    "scheduler": "CosineAnnealingLR",
+    "early_stopping_patience": 4,
+    "best_epoch": 10,
+    "best_val_loss": 0.21619,
+    "overfit_gap_at_best": -0.01861
+  },
+  "held_out_test": {
+    "loss": 0.23651,
+    "ssim": 0.8991,
+    "psnr": 23.679,
+    "warp_baseline_ssim": 0.8161,
+    "warp_baseline_psnr": 16.552
+  },
+  "total_training_sec": 1123.1,
+  "history": [
+    {
+      "epoch": 1,
+      "train_loss": 0.41071,
+      "val_loss": 0.29807,
+      "overfit_gap": -0.11264,
+      "val_ssim": 0.8783,
+      "val_psnr": 22.843,
+      "warp_baseline_ssim": 0.8204,
+      "warp_baseline_psnr": 16.552,
+      "lr": 0.000781,
+      "epoch_sec": 130.3
+    },
+    {
+      "epoch": 2,
+      "train_loss": 0.32058,
+      "val_loss": 0.27579,
+      "overfit_gap": -0.04479,
+      "val_ssim": 0.8856,
+      "val_psnr": 23.289,
+      "warp_baseline_ssim": 0.8204,
+      "warp_baseline_psnr": 16.552,
+      "lr": 0.000725,
+      "epoch_sec": 109.5
+    },
+    {
+      "epoch": 3,
+      "train_loss": 0.29091,
+      "val_loss": 0.27341,
+      "overfit_gap": -0.0175,
+      "val_ssim": 0.8902,
+      "val_psnr": 23.564,
+      "warp_baseline_ssim": 0.8204,
+      "warp_baseline_psnr": 16.552,
+      "lr": 0.000637,
+      "epoch_sec": 109.5
+    },
+    {
+      "epoch": 4,
+      "train_loss": 0.27618,
+      "val_loss": 0.24584,
+      "overfit_gap": -0.03034,
+      "val_ssim": 0.8969,
+      "val_psnr": 23.744,
+      "warp_baseline_ssim": 0.8204,
+      "warp_baseline_psnr": 16.552,
+      "lr": 0.000527,
+      "epoch_sec": 109.4
+    },
+    {
+      "epoch": 5,
+      "train_loss": 0.26554,
+      "val_loss": 0.24181,
+      "overfit_gap": -0.02373,
+      "val_ssim": 0.9002,
+      "val_psnr": 23.912,
+      "warp_baseline_ssim": 0.8204,
+      "warp_baseline_psnr": 16.552,
+      "lr": 0.000405,
+      "epoch_sec": 109.2
+    },
+    {
+      "epoch": 6,
+      "train_loss": 0.25381,
+      "val_loss": 0.2274,
+      "overfit_gap": -0.02641,
+      "val_ssim": 0.9033,
+      "val_psnr": 24.174,
+      "warp_baseline_ssim": 0.8204,
+      "warp_baseline_psnr": 16.552,
+      "lr": 0.000283,
+      "epoch_sec": 109.5
+    },
+    {
+      "epoch": 7,
+      "train_loss": 0.24569,
+      "val_loss": 0.23036,
+      "overfit_gap": -0.01533,
+      "val_ssim": 0.9028,
+      "val_psnr": 24.253,
+      "warp_baseline_ssim": 0.8204,
+      "warp_baseline_psnr": 16.552,
+      "lr": 0.000173,
+      "epoch_sec": 110.4
+    },
+    {
+      "epoch": 8,
+      "train_loss": 0.24084,
+      "val_loss": 0.22244,
+      "overfit_gap": -0.0184,
+      "val_ssim": 0.9055,
+      "val_psnr": 24.338,
+      "warp_baseline_ssim": 0.8204,
+      "warp_baseline_psnr": 16.552,
+      "lr": 8.5e-05,
+      "epoch_sec": 110.0
+    },
+    {
+      "epoch": 9,
+      "train_loss": 0.23719,
+      "val_loss": 0.21679,
+      "overfit_gap": -0.0204,
+      "val_ssim": 0.9063,
+      "val_psnr": 24.607,
+      "warp_baseline_ssim": 0.8204,
+      "warp_baseline_psnr": 16.552,
+      "lr": 2.9e-05,
+      "epoch_sec": 109.4
+    },
+    {
+      "epoch": 10,
+      "train_loss": 0.2348,
+      "val_loss": 0.21619,
+      "overfit_gap": -0.01861,
+      "val_ssim": 0.9067,
+      "val_psnr": 24.566,
+      "warp_baseline_ssim": 0.8204,
+      "warp_baseline_psnr": 16.552,
+      "lr": 1e-05,
+      "epoch_sec": 109.4
+    }
+  ]
+}

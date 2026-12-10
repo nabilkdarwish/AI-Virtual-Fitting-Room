@@ -17,10 +17,11 @@ DEFAULT_POSE_LANDMARKER_TASK = (
     else DEFAULT_PRETRAINED_DIR / "pose_landmarker_lite.task"
 )
 DEFAULT_MULTICLASS_SEG_MODEL = DEFAULT_PRETRAINED_DIR / "selfie_multiclass_256x256.tflite"
+DEFAULT_NEURAL_REFINER_CKPT = PROJECT_ROOT / "Models" / "checkpoints" / "tryon_refiner_best.pt"
 
 VALID_WARPING_METHODS = ("tps", "perspective", "affine")
 VALID_BLEND_MODES = ("feathered", "alpha", "seamless")
-VALID_ENGINE_MODES = ("auto", "fast_warp", "ai_enhanced")
+VALID_ENGINE_MODES = ("auto", "neural", "fast_warp", "ai_enhanced")
 VALID_BG_REMOVAL_METHODS = ("auto", "border_flood", "grabcut", "alpha_only")
 
 
@@ -88,12 +89,13 @@ class TryOnConfig:
     person_silhouette_margin_ratio: float = 0.14
     soften_residual_old_clothing: bool = True
 
-    # Integrated pipeline orchestration (Modules 01, 02, 03)
-    engine_mode: str = "auto"  # "auto", "fast_warp", "ai_enhanced"
+    # Integrated pipeline orchestration (Modules 01, 02, 03, Neural Refiner)
+    engine_mode: str = "auto"  # "auto", "neural", "fast_warp", "ai_enhanced"
     enable_image_processing: bool = True
     segmentation_method: str | None = None  # None -> use 02_Image_Processing default
     mirror_webcam_frames: bool = True
     pose_landmarker_model_path: str = str(DEFAULT_POSE_LANDMARKER_TASK)
+    neural_checkpoint_path: str = str(DEFAULT_NEURAL_REFINER_CKPT)
 
     def validate(self) -> TryOnConfig:
         """Validate all numeric bounds and enum options."""

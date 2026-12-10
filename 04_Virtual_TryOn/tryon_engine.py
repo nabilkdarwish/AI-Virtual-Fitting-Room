@@ -19,6 +19,7 @@ try:
     from .garment_alignment import GarmentAligner, GarmentAlignment
     from .garment_loader import GarmentLoader, LoadedGarment
     from .garment_warping import GarmentWarper, WarpedGarment
+    from .neural_refiner import NeuralTryOnRefiner
     from .rendering import GarmentRenderer, RenderedGarment
     from .tryon_config import DEFAULT_TRYON_CONFIG, PROJECT_ROOT, TryOnConfig
 except ImportError:
@@ -26,6 +27,7 @@ except ImportError:
     from garment_alignment import GarmentAligner, GarmentAlignment
     from garment_loader import GarmentLoader, LoadedGarment
     from garment_warping import GarmentWarper, WarpedGarment
+    from neural_refiner import NeuralTryOnRefiner
     from rendering import GarmentRenderer, RenderedGarment
     from tryon_config import DEFAULT_TRYON_CONFIG, PROJECT_ROOT, TryOnConfig
 
@@ -98,24 +100,58 @@ class _MediaPipeTasksPoseAdapter:
         from mediapipe.tasks.python import BaseOptions, vision
 
         self._mp = mp
+        self._vision = vision
+        self._BaseOptions = BaseOptions
+        self._model_path = model_path.resolve()
         self._pose_mod = pose_mod
         self._min_conf = float(min_conf)
-        options = vision.PoseLandmarkerOptions(
-            base_options=BaseOptions(model_asset_path=str(model_path.resolve())),
+        self._last_video_ts_ms: int = 0
+        self._video_landmarker: Any | None = None
+
+        img_options = vision.PoseLandmarkerOptions(
+            base_options=BaseOptions(model_asset_path=str(self._model_path)),
             running_mode=vision.RunningMode.IMAGE,
             num_poses=1,
             min_pose_detection_confidence=self._min_conf,
             min_pose_presence_confidence=self._min_conf,
             min_tracking_confidence=self._min_conf,
         )
-        self._landmarker = vision.PoseLandmarker.create_from_options(options)
+        self._landmarker = vision.PoseLandmarker.create_from_options(img_options)
 
-    def detect(self, rgb_frame: np.ndarray) -> Any:
+    def _ensure_video_landmarker(self) -> Any:
+        if self._video_landmarker is None:
+            vid_options = self._vision.PoseLandmarkerOptions(
+                base_options=self._BaseOptions(model_asset_path=str(self._model_path)),
+                running_mode=self._vision.RunningMode.VIDEO,
+                num_poses=1,
+                min_pose_detection_confidence=self._min_conf,
+                min_pose_presence_confidence=self._min_conf,
+                min_tracking_confidence=self._min_conf,
+            )
+            self._video_landmarker = self._vision.PoseLandmarker.create_from_options(vid_options)
+        return self._video_landmarker
+
+    def reset_video_state(self) -> None:
+        if self._video_landmarker is not None:
+            try:
+                self._video_landmarker.close()
+            except Exception:
+                pass
+            self._video_landmarker = None
+        self._last_video_ts_ms = 0
+
+    def detect(self, rgb_frame: np.ndarray, is_video: bool = False) -> Any:
         mp_image = self._mp.Image(
             image_format=self._mp.ImageFormat.SRGB,
             data=np.ascontiguousarray(rgb_frame),
         )
-        res = self._landmarker.detect(mp_image)
+        if is_video:
+            now_ms = int(time.perf_counter() * 1000.0)
+            ts_ms = max(now_ms, self._last_video_ts_ms + 1)
+            self._last_video_ts_ms = ts_ms
+            res = self._ensure_video_landmarker().detect_for_video(mp_image, ts_ms)
+        else:
+            res = self._landmarker.detect(mp_image)
         if not res or not res.pose_landmarks:
             return self._pose_mod.PoseDetectionOutput(
                 person_detected=False, overall_confidence=0.0, landmarks={}
@@ -175,8 +211,17 @@ class _MediaPipeTasksPoseAdapter:
         )
 
     def close(self) -> None:
+        if getattr(self, "_video_landmarker", None) is not None:
+            try:
+                self._video_landmarker.close()
+            except Exception:
+                pass
+            self._video_landmarker = None
         if getattr(self, "_landmarker", None) is not None:
-            self._landmarker.close()
+            try:
+                self._landmarker.close()
+            except Exception:
+                pass
             self._landmarker = None
 
 
@@ -250,6 +295,8 @@ class _CVModuleBridge:
             self.body_tracker.reset()
         if self.pose_smoother is not None:
             self.pose_smoother.reset()
+        if hasattr(self.detector, "reset_video_state"):
+            self.detector.reset_video_state()
 
     def estimate_pose(
         self,
@@ -265,7 +312,10 @@ class _CVModuleBridge:
         if self.detector is None or self.pose_mod is None:
             return {}, self.pose_backend, "POSE_FALLBACK", "IDLE"
 
-        raw_out = self.detector.detect(rgb_frame)
+        if isinstance(self.detector, _MediaPipeTasksPoseAdapter):
+            raw_out = self.detector.detect(rgb_frame, is_video=smooth)
+        else:
+            raw_out = self.detector.detect(rgb_frame)
         if not raw_out.person_detected or not raw_out.landmarks:
             if self.body_tracker is not None:
                 tr = self.body_tracker.update(False, {})
@@ -579,6 +629,9 @@ class TryOnEngine:
         self.cv_bridge = _CVModuleBridge(config=self.config)
         self.ip_bridge = _ImageProcessingBridge(config=self.config)
         self.ai_bridge = _AIModelBridge()
+        self.neural_refiner = NeuralTryOnRefiner(
+            checkpoint_path=self.config.neural_checkpoint_path
+        )
 
     def update_config(self, **kwargs: Any) -> TryOnConfig:
         """Atomically validate and apply runtime parameter updates (rolls back on invalid values)."""
@@ -624,9 +677,33 @@ class TryOnEngine:
                 "connected": True,
                 "warping_method": self.config.warping_method,
                 "blend_mode": self.config.blend_mode,
-                "note": "Active (TPS/Perspective/Affine + Photometric Rendering + Occlusion Compositor)",
+                "neural_refiner": self.neural_refiner.available,
+                "note": (
+                    f"Active (TPS/Perspective/Affine + Photometric + Neural Refiner: "
+                    f"{self.neural_refiner.note})"
+                ),
             },
         }
+
+    def preview_bgr_frame(
+        self,
+        frame_bgr: np.ndarray,
+        mirror_flip: bool | None = None,
+        draw_pose: bool = False,
+    ) -> tuple[np.ndarray, np.ndarray | None, str]:
+        """
+        Return mirrored RGB webcam frame (plus optional live pose overlay) even when no garment
+        is selected yet, so Live Mirror always opens immediately.
+        """
+        with self._lock:
+            do_flip = self.config.mirror_webcam_frames if mirror_flip is None else bool(mirror_flip)
+            working = cv2.flip(frame_bgr, 1) if do_flip else frame_bgr
+            rgb = cv2.cvtColor(working, cv2.COLOR_BGR2RGB)
+            if not draw_pose:
+                return rgb, None, "PREVIEW"
+            lms, _, det_status, _ = self.cv_bridge.estimate_pose(rgb, smooth=True)
+            overlay = _draw_pose_overlay(rgb, lms, alignment=None, transform_info=None)
+            return rgb, overlay, det_status
 
     def open_laptop_camera(
         self,
@@ -877,6 +954,55 @@ class TryOnEngine:
                 config=active_cfg,
             )
             timings["rendering_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
+
+            # 7b. Optional Trained PyTorch Neural Try-On Refiner (CP-VTON Attention U-Net)
+            want_neural = active_mode == "neural" or (
+                active_mode == "auto" and self.neural_refiner.available
+            )
+            if (
+                want_neural
+                and self.neural_refiner.available
+                and agnostic_image is not None
+            ):
+                neural_out = self.neural_refiner.refine(
+                    person_rgb=work_rgb,
+                    agnostic_rgb=agnostic_image,
+                    warped_rgb=rendered.rgb,
+                    warped_alpha=rendered.alpha,
+                    agnostic_mask=agnostic_mask,
+                    preserve_mask=preserve_mask,
+                    person_mask=person_mask,
+                )
+                if neural_out is not None:
+                    timings["neural_refiner_ms"] = neural_out.latency_ms
+                    final_neural = neural_out.image
+                    if active_cfg.restore_original_resolution and transform_info is not None:
+                        final_neural = restore_to_original_frame(
+                            original_rgb=original_rgb,
+                            composited_processed_rgb=neural_out.image,
+                            effective_alpha_processed=neural_out.effective_alpha,
+                            transform_info=transform_info,
+                            contact_shadow_processed=rendered.contact_shadow,
+                        )
+                    timings["total_ms"] = round((time.perf_counter() - t_total) * 1000.0, 2)
+                    return TryOnResult(
+                        final_frame=final_neural,
+                        success=True,
+                        status_message=(
+                            f"Neural Try-On applied ({warped.method_used.upper()} + "
+                            f"Refiner U-Net on {neural_out.device_used.upper()}, "
+                            f"{timings['total_ms']:.1f} ms)."
+                        ),
+                        mode_used=f"neural_{warped.method_used}",
+                        pose_source=pose_source,
+                        segmentation_method=seg_method,
+                        tracking_status=track_status,
+                        detection_status=det_status,
+                        alignment_status=alignment.status,
+                        timings_ms=timings,
+                        landmarks=work_landmarks,
+                        intermediates=intermediates,
+                    )
 
             # 8. Occlusion-aware compositing & full-resolution restoration (Module 04)
             t0 = time.perf_counter()

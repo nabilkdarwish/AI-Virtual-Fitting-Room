@@ -1,516 +1,77 @@
-"""Atelier — Virtual Fitting Room interface built on Modules 01, 02, 03, and 04."""
+"""
+Atelier — Virtual Fitting Room Presentation Entrypoint.
+
+Layered Architecture:
+- `services/camera_service.py`: Background thread-safe webcam manager (zero UI blocking)
+- `services/catalog_service.py`: Unified HD Studio + Fashion Catalog repository
+- `services/tryon_service.py`: Clean facade over 04_Virtual_TryOn.TryOnEngine (Neural / Warp / CatVTON)
+- `ui/{styles,state,components}.py`: Pure editorial presentation layer & state management
+"""
 
 from __future__ import annotations
 
-import base64
-import hashlib
-import html
-import io
 import json
 import sys
-import time
 from pathlib import Path
-from typing import Any
 
-import numpy as np
 import streamlit as st
-from PIL import Image, ImageOps, UnidentifiedImageError
 
-
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+FRONTEND_DIR = Path(__file__).resolve().parent
+PROJECT_ROOT = FRONTEND_DIR.parents[1]
 TRYON_DIR = PROJECT_ROOT / "04_Virtual_TryOn"
-if str(TRYON_DIR) not in sys.path:
-    sys.path.insert(0, str(TRYON_DIR))
+for _p in (str(FRONTEND_DIR), str(TRYON_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
+from services.camera_service import CameraStreamService  # noqa: E402
+from services.catalog_service import CatalogRepository  # noqa: E402
+from services.tryon_service import TryOnService  # noqa: E402
 from tryon_config import TryOnConfig  # noqa: E402
-from tryon_engine import TryOnEngine, TryOnResult  # noqa: E402
-
-
-CATALOG_FILE = PROJECT_ROOT / "Dataset" / "Catalog" / "catalog_metadata.json"
-PAGE_SIZE = 18
-
-
-CUSTOM_CSS = """
-<style>
-@import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600&display=swap');
-
-:root {
-    --bg-canvas: #FAF9F6;
-    --bg-sidebar: #F3F1EC;
-    --bg-card: #FFFFFF;
-    --bg-matte: #F4F2ED;
-    --ink-primary: #18181B;
-    --ink-secondary: #6B6863;
-    --ink-muted: #94908A;
-    --border-hairline: #E5E2DC;
-    --border-strong: #D4D0C8;
-    --accent-dark: #18181B;
-    --accent-hover: #2E2D2B;
-    --accent-warm: #8C6239;
-}
-
-/* Hide default Streamlit boilerplate chrome so it reads as a standalone web application */
-#MainMenu, footer, [data-testid="stDeployButton"], [data-testid="stDecoration"] {
-    display: none !important;
-}
-header[data-testid="stHeader"] {
-    background: transparent !important;
-    height: 2.2rem !important;
-}
-
-html, body, [class*="css"], .stApp {
-    background-color: var(--bg-canvas) !important;
-    color: var(--ink-primary) !important;
-    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif !important;
-}
-
-/* Tight, balanced page frame */
-.block-container {
-    max-width: 1380px !important;
-    padding-top: 1.4rem !important;
-    padding-bottom: 3.5rem !important;
-    padding-left: 2.2rem !important;
-    padding-right: 2.2rem !important;
-}
-
-/* Sidebar refinement */
-section[data-testid="stSidebar"] {
-    background-color: var(--bg-sidebar) !important;
-    border-right: 1px solid var(--border-hairline) !important;
-}
-section[data-testid="stSidebar"] > div:first-child {
-    padding-top: 1.5rem !important;
-}
-
-/* Editorial header bar */
-.atelier-topbar {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    padding-bottom: 1.05rem;
-    margin-bottom: 1.5rem;
-    border-bottom: 1px solid var(--border-hairline);
-    gap: 1rem;
-    flex-wrap: wrap;
-}
-.atelier-brand-group {
-    display: flex;
-    align-items: baseline;
-    gap: 0.9rem;
-}
-.atelier-wordmark {
-    font-family: 'Cormorant Garamond', Georgia, serif;
-    font-size: 2.05rem;
-    font-weight: 600;
-    letter-spacing: 0.14em;
-    color: var(--ink-primary);
-    line-height: 1;
-    margin: 0;
-}
-.atelier-tagline {
-    font-size: 0.72rem;
-    font-weight: 500;
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
-    color: var(--ink-secondary);
-}
-.atelier-status-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-size: 0.78rem;
-    color: var(--ink-secondary);
-    background: var(--bg-card);
-    border: 1px solid var(--border-hairline);
-    padding: 0.35rem 0.8rem;
-    border-radius: 999px;
-}
-.atelier-status-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: #2E6F40;
-    display: inline-block;
-}
-.atelier-status-dot.idle {
-    background: var(--ink-muted);
-}
-
-/* Section headings */
-.section-kicker {
-    font-size: 0.68rem;
-    font-weight: 600;
-    letter-spacing: 0.15em;
-    text-transform: uppercase;
-    color: var(--ink-secondary);
-    margin: 0 0 0.25rem 0;
-}
-.section-heading {
-    font-family: 'Cormorant Garamond', Georgia, serif;
-    font-size: 1.55rem;
-    font-weight: 600;
-    color: var(--ink-primary);
-    margin: 0 0 0.75rem 0;
-    line-height: 1.15;
-}
-.sidebar-section-label {
-    font-size: 0.68rem;
-    font-weight: 600;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: var(--ink-secondary);
-    margin: 0.25rem 0 0.65rem 0;
-}
-
-/* Studio frame containers */
-[data-testid="stVerticalBlockBorderWrapper"] {
-    background: var(--bg-card) !important;
-    border: 1px solid var(--border-hairline) !important;
-    border-radius: 8px !important;
-    padding: 1.15rem !important;
-}
-
-/* Clean quiet empty-state placeholder inside studio frames */
-.studio-placeholder {
-    border: 1px dashed var(--border-strong);
-    background: var(--bg-matte);
-    border-radius: 6px;
-    min-height: 310px;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    text-align: center;
-    padding: 2rem 1.5rem;
-    color: var(--ink-secondary);
-}
-.studio-placeholder-title {
-    font-family: 'Cormorant Garamond', Georgia, serif;
-    font-size: 1.35rem;
-    font-weight: 600;
-    color: var(--ink-primary);
-    margin-bottom: 0.35rem;
-}
-.studio-placeholder-body {
-    font-size: 0.84rem;
-    color: var(--ink-secondary);
-    max-width: 320px;
-    line-height: 1.5;
-}
-
-/* Quiet telemetry strip under result */
-.telemetry-strip {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 0.75rem;
-    margin-top: 0.75rem;
-    padding: 0.6rem 0.85rem;
-    background: var(--bg-matte);
-    border: 1px solid var(--border-hairline);
-    border-radius: 6px;
-    font-size: 0.76rem;
-    color: var(--ink-secondary);
-}
-.telemetry-strip strong {
-    color: var(--ink-primary);
-    font-weight: 600;
-}
-
-/* Segmented mode bar (styled radio group) */
-div[role="radiogroup"] {
-    display: inline-flex !important;
-    flex-direction: row !important;
-    gap: 0.25rem !important;
-    background: var(--bg-sidebar);
-    padding: 0.25rem;
-    border: 1px solid var(--border-hairline);
-    border-radius: 6px;
-    margin-bottom: 0.9rem;
-}
-div[role="radiogroup"] label {
-    background: transparent !important;
-    padding: 0.35rem 0.9rem !important;
-    border-radius: 4px !important;
-    margin: 0 !important;
-    cursor: pointer;
-    transition: background-color 140ms ease, color 140ms ease;
-}
-div[role="radiogroup"] label > div:first-child {
-    display: none !important;
-}
-div[role="radiogroup"] label p {
-    font-size: 0.8rem !important;
-    font-weight: 500 !important;
-    color: var(--ink-secondary) !important;
-}
-div[role="radiogroup"] label[data-checked="true"],
-div[role="radiogroup"] label:has(input:checked) {
-    background: var(--bg-card) !important;
-    box-shadow: 0 1px 2px rgba(24, 24, 27, 0.06);
-}
-div[role="radiogroup"] label[data-checked="true"] p,
-div[role="radiogroup"] label:has(input:checked) p {
-    color: var(--ink-primary) !important;
-    font-weight: 600 !important;
-}
-
-/* Tailored flat buttons (zero bubbly AI gradients) */
-.stButton > button,
-.stDownloadButton > button {
-    border-radius: 5px !important;
-    font-family: 'Plus Jakarta Sans', sans-serif !important;
-    font-size: 0.8rem !important;
-    font-weight: 500 !important;
-    letter-spacing: 0.02em !important;
-    padding: 0.45rem 0.9rem !important;
-    transition: all 140ms ease !important;
-    box-shadow: none !important;
-}
-.stButton > button[kind="primary"],
-.stDownloadButton > button[kind="primary"] {
-    background-color: var(--accent-dark) !important;
-    color: #FAF9F6 !important;
-    border: 1px solid var(--accent-dark) !important;
-}
-.stButton > button[kind="primary"]:hover,
-.stDownloadButton > button[kind="primary"]:hover {
-    background-color: var(--accent-hover) !important;
-    border-color: var(--accent-hover) !important;
-}
-.stButton > button[kind="secondary"],
-.stDownloadButton > button[kind="secondary"] {
-    background-color: var(--bg-card) !important;
-    color: var(--ink-primary) !important;
-    border: 1px solid var(--border-strong) !important;
-}
-.stButton > button[kind="secondary"]:hover,
-.stDownloadButton > button[kind="secondary"]:hover {
-    border-color: var(--ink-primary) !important;
-    background-color: var(--bg-matte) !important;
-}
-
-/* Editorial catalog card styling */
-.catalog-frame {
-    background: var(--bg-matte);
-    border: 1px solid var(--border-hairline);
-    border-radius: 6px;
-    height: 175px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 12px;
-    margin-bottom: 0.55rem;
-    overflow: hidden;
-    transition: border-color 140ms ease;
-}
-.catalog-frame.active {
-    border-color: var(--ink-primary);
-    background: #FFFFFF;
-}
-.catalog-frame img {
-    max-width: 100%;
-    max-height: 150px;
-    object-fit: contain;
-    image-rendering: auto;
-    border-radius: 2px;
-}
-.catalog-title {
-    font-size: 0.79rem;
-    font-weight: 500;
-    color: var(--ink-primary);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    margin: 0 0 0.15rem 0;
-}
-.catalog-meta {
-    font-size: 0.7rem;
-    color: var(--ink-secondary);
-    margin: 0 0 0.55rem 0;
-}
-
-/* Selected garment card inside sidebar */
-.selected-card {
-    background: var(--bg-card);
-    border: 1px solid var(--border-hairline);
-    border-radius: 6px;
-    padding: 0.75rem;
-    margin-bottom: 0.65rem;
-}
-.selected-thumb {
-    background: var(--bg-matte);
-    border-radius: 4px;
-    height: 148px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 10px;
-    margin-bottom: 0.6rem;
-}
-.selected-thumb img {
-    max-width: 100%;
-    max-height: 128px;
-    object-fit: contain;
-}
-.selected-name {
-    font-size: 0.82rem;
-    font-weight: 600;
-    color: var(--ink-primary);
-    line-height: 1.35;
-    margin: 0 0 0.2rem 0;
-}
-.selected-sub {
-    font-size: 0.72rem;
-    color: var(--ink-secondary);
-    margin: 0;
-}
-
-/* Form inputs crisp borders */
-.stSelectbox > div > div,
-.stTextInput > div > div > input {
-    background-color: var(--bg-card) !important;
-    border-color: var(--border-hairline) !important;
-    border-radius: 5px !important;
-    font-size: 0.84rem !important;
-}
-
-/* Images inside studio frames */
-[data-testid="stImage"] img {
-    border-radius: 6px;
-}
-
-/* Expander styling */
-[data-testid="stExpander"] {
-    background-color: var(--bg-card) !important;
-    border: 1px solid var(--border-hairline) !important;
-    border-radius: 6px !important;
-}
-
-hr {
-    border-color: var(--border-hairline) !important;
-    margin: 1.4rem 0 !important;
-}
-</style>
-"""
-
-
-@st.cache_data(show_spinner=False)
-def load_catalog() -> list[dict[str, Any]]:
-    """Load catalog metadata from the repository's shared dataset."""
-    try:
-        with CATALOG_FILE.open(encoding="utf-8") as catalog_file:
-            data = json.load(catalog_file)
-    except (OSError, json.JSONDecodeError):
-        return []
-    return data if isinstance(data, list) else []
+from tryon_engine import TryOnResult  # noqa: E402
+from ui.components import (  # noqa: E402
+    array_to_data_uri,
+    decode_uploaded_image,
+    render_collection_grid,
+    render_metric_card,
+    render_placeholder,
+    render_selected_garment_card,
+    render_telemetry_strip,
+    render_topbar,
+    rgb_to_png_bytes,
+)
+from ui.state import ActiveGarment, clear_catalog_selection, init_session_state  # noqa: E402
+from ui.styles import ATELIER_CSS  # noqa: E402
 
 
 @st.cache_resource(show_spinner=False)
-def get_tryon_engine() -> TryOnEngine:
-    """Create and cache a single thread-safe TryOnEngine instance (Modules 01 + 02 + 03 + 04)."""
-    return TryOnEngine(config=TryOnConfig())
+def get_tryon_service() -> TryOnService:
+    return TryOnService(project_root=PROJECT_ROOT)
 
 
-def image_for(item: dict[str, Any]) -> Path | None:
-    """Return a catalog image path only when it stays inside this repository."""
-    relative_path = item.get("image_path")
-    if not relative_path:
-        return None
-
-    image_path = (PROJECT_ROOT / str(relative_path)).resolve()
-    try:
-        image_path.relative_to(PROJECT_ROOT)
-    except ValueError:
-        return None
-    return image_path if image_path.is_file() else None
+@st.cache_resource(show_spinner=False)
+def get_camera_service() -> CameraStreamService:
+    return CameraStreamService(default_width=1280, default_height=720, default_fps=30)
 
 
-@st.cache_data(show_spinner=False, max_entries=512)
-def _image_file_data_uri(path_str: str) -> str | None:
-    """Read a small catalog thumbnail as an inline base64 data URI for clean matte card framing."""
-    p = Path(path_str)
-    if not p.is_file():
-        return None
-    try:
-        raw = p.read_bytes()
-    except OSError:
-        return None
-    mime = "image/png" if p.suffix.lower() == ".png" else "image/jpeg"
-    b64 = base64.b64encode(raw).decode("ascii")
-    return f"data:{mime};base64,{b64}"
+@st.cache_resource(show_spinner=False)
+def get_catalog_repo() -> CatalogRepository:
+    return CatalogRepository(project_root=PROJECT_ROOT)
 
 
-def _array_to_data_uri(arr: np.ndarray) -> str:
-    buf = io.BytesIO()
-    Image.fromarray(arr).save(buf, format="PNG")
-    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
-    return f"data:image/png;base64,{b64}"
-
-
-def display_name(item: dict[str, Any]) -> str:
-    return str(item.get("product_name") or item.get("product_id") or "Garment")
-
-
-def _decode_uploaded_image(
-    uploaded_file: Any,
-    *,
-    keep_alpha: bool = False,
-) -> tuple[np.ndarray | None, str | None, str | None]:
-    """Safely decode a Streamlit UploadedFile / camera_input into a uint8 numpy array."""
-    if uploaded_file is None:
-        return None, None, None
-    try:
-        raw_bytes = uploaded_file.getvalue()
-        if not raw_bytes:
-            return None, None, "Uploaded file is empty."
-        digest = hashlib.sha256(raw_bytes).hexdigest()[:16]
-        with Image.open(io.BytesIO(raw_bytes)) as raw_pil:
-            pil_img = ImageOps.exif_transpose(raw_pil)
-            mode = "RGBA" if (keep_alpha and "A" in pil_img.getbands()) else "RGB"
-            arr = np.array(pil_img.convert(mode), dtype=np.uint8)
-        return arr, digest, None
-    except (UnidentifiedImageError, OSError, ValueError) as exc:
-        return None, None, f"Could not read image file: {exc}"
-
-
-def _rgb_to_png_bytes(rgb: np.ndarray) -> bytes:
-    buf = io.BytesIO()
-    Image.fromarray(rgb).save(buf, format="PNG")
-    return buf.getvalue()
-
-
-def _render_placeholder(title: str, body: str) -> None:
-    st.markdown(
-        f"""
-        <div class="studio-placeholder">
-            <div class="studio-placeholder-title">{html.escape(title)}</div>
-            <div class="studio-placeholder-body">{html.escape(body)}</div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-
+# ---------------------------------------------------------------------------
+# Page Bootstrap
+# ---------------------------------------------------------------------------
 st.set_page_config(
     page_title="Atelier — Virtual Fitting Room",
     layout="wide",
     initial_sidebar_state="expanded",
 )
-st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
+st.markdown(ATELIER_CSS, unsafe_allow_html=True)
+init_session_state()
 
-engine = get_tryon_engine()
-catalog = load_catalog()
-catalog_by_id = {str(item.get("product_id")): item for item in catalog}
-
-st.session_state.setdefault("selected_product_id", "")
-st.session_state.setdefault("confirmed_product_id", "")
-st.session_state.setdefault("catalog_page", 0)
-st.session_state.setdefault("filter_signature", ())
-st.session_state.setdefault("live_mirror_running", False)
-st.session_state.setdefault("cached_tryon_key", None)
-st.session_state.setdefault("cached_tryon_result", None)
+tryon_service = get_tryon_service()
+camera_service = get_camera_service()
+catalog_repo = get_catalog_repo()
 
 
 # ---------------------------------------------------------------------------
@@ -518,96 +79,77 @@ st.session_state.setdefault("cached_tryon_result", None)
 # ---------------------------------------------------------------------------
 with st.sidebar:
     st.markdown('<div class="sidebar-section-label">Selected Piece</div>', unsafe_allow_html=True)
-    selected_item = catalog_by_id.get(st.session_state.selected_product_id)
 
     with st.expander("Upload your own garment", expanded=False):
         custom_garment_file = st.file_uploader(
-            "Garment image (JPG or PNG)",
+            "Garment image",
             type=["jpg", "jpeg", "png"],
             key="custom_garment_uploader",
             label_visibility="collapsed",
         )
 
-    active_garment_source: Path | np.ndarray | None = None
-    active_garment_key: str = ""
-    active_garment_type = "Tops"
-    active_garment_label = ""
+    active_garment = ActiveGarment(
+        source=None,
+        key="",
+        clothing_type="Tops",
+        label="",
+        subtitle="",
+        preview_uri=None,
+    )
 
     if custom_garment_file is not None:
-        g_arr, g_hash, g_err = _decode_uploaded_image(custom_garment_file, keep_alpha=True)
+        g_arr, g_hash, g_err = decode_uploaded_image(custom_garment_file, keep_alpha=True)
         if g_err:
             st.error(g_err)
         elif g_arr is not None:
-            active_garment_source = g_arr
-            active_garment_key = f"upload:{g_hash}"
-            active_garment_type = "Tops"
-            active_garment_label = custom_garment_file.name
-            uri = _array_to_data_uri(g_arr)
-            st.markdown(
-                f"""
-                <div class="selected-card">
-                    <div class="selected-thumb"><img src="{uri}" alt="Uploaded garment" /></div>
-                    <p class="selected-name">{html.escape(active_garment_label)}</p>
-                    <p class="selected-sub">Custom Upload · Tops</p>
-                </div>
-                """,
-                unsafe_allow_html=True,
+            active_garment = ActiveGarment(
+                source=g_arr,
+                key=f"upload:{g_hash}",
+                clothing_type="Tops",
+                label=custom_garment_file.name,
+                subtitle="Custom Upload · Tops",
+                preview_uri=array_to_data_uri(g_arr),
+                is_custom_upload=True,
             )
-    elif selected_item:
-        img_path = image_for(selected_item)
-        active_garment_label = display_name(selected_item)
-        active_garment_type = str(selected_item.get("clothing_type") or "Tops")
-        active_garment_source = img_path
-        active_garment_key = f"catalog:{selected_item.get('product_id')}:{active_garment_type}"
-
-        uri = _image_file_data_uri(str(img_path)) if img_path else None
-        thumb_html = (
-            f'<img src="{uri}" alt="{html.escape(active_garment_label)}" />'
-            if uri
-            else '<span style="font-size:0.75rem;color:#94908A;">No preview</span>'
-        )
-        dept = str(selected_item.get("target_category") or "Collection")
-        color_txt = str(selected_item.get("color") or "—")
-        st.markdown(
-            f"""
-            <div class="selected-card">
-                <div class="selected-thumb">{thumb_html}</div>
-                <p class="selected-name">{html.escape(active_garment_label)}</p>
-                <p class="selected-sub">{html.escape(dept)} · {html.escape(active_garment_type)} · {html.escape(color_txt)}</p>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-        if st.button("Remove piece", width="stretch"):
-            st.session_state.selected_product_id = ""
-            st.session_state.confirmed_product_id = ""
-            st.session_state.cached_tryon_key = None
-            st.session_state.cached_tryon_result = None
-            st.rerun()
+            render_selected_garment_card(active_garment)
     else:
-        st.caption("Choose any item from the collection below or upload a garment photo.")
+        selected_item = catalog_repo.get_by_id(st.session_state.selected_product_id)
+        if selected_item is not None:
+            img_path = catalog_repo.resolve_image_path(selected_item)
+            label = catalog_repo.display_name(selected_item)
+            ctype = str(selected_item.get("clothing_type") or "Tops")
+            dept = str(selected_item.get("target_category") or "Collection")
+            color_txt = str(selected_item.get("color") or "—")
+            active_garment = ActiveGarment(
+                source=img_path,
+                key=f"catalog:{selected_item.get('product_id')}:{ctype}",
+                clothing_type=ctype,
+                label=label,
+                subtitle=f"{dept} · {ctype} · {color_txt}",
+                preview_uri=CatalogRepository.encode_thumbnail_data_uri(img_path),
+            )
+            render_selected_garment_card(active_garment)
+            if st.button("Remove piece", width="stretch"):
+                clear_catalog_selection()
+                st.rerun()
+        else:
+            st.caption("Choose any piece from the collection below or upload a garment photo.")
 
     st.divider()
 
     st.markdown('<div class="sidebar-section-label">Filter Collection</div>', unsafe_allow_html=True)
-    categories = sorted({str(item.get("target_category", "Other")) for item in catalog})
-    selected_category = st.selectbox("Department", ["All", *categories])
-    category_items = (
-        catalog
-        if selected_category == "All"
-        else [item for item in catalog if item.get("target_category") == selected_category]
-    )
+    departments = catalog_repo.list_departments()
+    dept_options = ["All", *departments]
+    default_dept_idx = dept_options.index("HD Studio") if "HD Studio" in dept_options else 0
+    selected_department = st.selectbox("Department", dept_options, index=default_dept_idx)
 
-    clothing_types = sorted({str(item.get("clothing_type", "Other")) for item in category_items})
-    selected_type = st.selectbox("Category", ["All", *clothing_types])
+    selected_type = st.selectbox("Category", ["All", *catalog_repo.list_types(selected_department)])
+    selected_color = st.selectbox("Color", ["All colors", *catalog_repo.list_colors(selected_department)])
+    search_text = st.text_input("Search", placeholder="Shirt, polo, studio...")
 
-    colors = sorted({str(item.get("color", "Other")) for item in category_items})
-    selected_color = st.selectbox("Color", ["All colors", *colors])
-    search_text = st.text_input("Search", placeholder="Shirt, polo, navy...")
-
-    current_filter_sig = (selected_category, selected_type, selected_color, search_text.strip())
-    if current_filter_sig != st.session_state.filter_signature:
-        st.session_state.filter_signature = current_filter_sig
+    filter_sig = (selected_department, selected_type, selected_color, search_text.strip())
+    if filter_sig != st.session_state.filter_signature:
+        st.session_state.filter_signature = filter_sig
         st.session_state.catalog_page = 0
 
     st.divider()
@@ -623,36 +165,40 @@ with st.sidebar:
     st.divider()
 
     with st.expander("Engineering Controls", expanded=False):
-        engine_mode_label = st.selectbox(
-            "Inference engine",
-            ["Real-Time Warp (Module 04)", "Generative Model (Module 03)"],
-            index=0,
-            help="Real-Time Warp runs smoothly on laptop CPU; CatVTON requires >=8 GB VRAM GPU and falls back to classical baseline on 4 GB/CPU.",
-        )
-        engine_mode = "ai_enhanced" if "Module 03" in engine_mode_label else "fast_warp"
-        if engine_mode == "ai_enhanced":
-            st.caption(
-                "Note: CatVTON Diffusion requires >=8 GB VRAM; on 4 GB VRAM or CPU, Module 03 falls back to baseline composition."
-            )
-        warping_method = st.selectbox(
-            "Warping geometry",
-            ["tps", "perspective", "affine"],
-            index=0,
-        )
+        engine_choices = [
+            "Trained Neural Try-On (GPU/CPU)" if tryon_service.neural_available else "Trained Neural Try-On (Training...)",
+            "Precision Warp (TPS / Module 04)",
+            "CatVTON Diffusion (Module 03)",
+        ]
+        default_engine_idx = 0 if tryon_service.neural_available else 1
+        engine_label = st.selectbox("Inference engine", engine_choices, index=default_engine_idx)
+        if "Neural" in engine_label:
+            engine_mode = "neural"
+        elif "CatVTON" in engine_label:
+            engine_mode = "ai_enhanced"
+            st.caption("CatVTON requires >=8 GB VRAM; falls back to baseline on 4 GB VRAM or CPU.")
+        else:
+            engine_mode = "fast_warp"
+
+        warping_method = st.selectbox("Warping geometry", ["tps", "perspective", "affine"], index=0)
         blend_mode = st.selectbox("Compositing blend", ["feathered", "alpha", "seamless"], index=0)
         fast_live_seg = st.checkbox(
             "Fast live segmentation",
             value=True,
-            help="Checked: MediaPipe Binary (~9 FPS). Unchecked: MediaPipe Multiclass (~5 FPS, pixel-accurate neck/hair cutout).",
+            help="Checked: MediaPipe Binary (~10 FPS). Unchecked: MediaPipe Multiclass (~5 FPS, exact hair/jaw cutout).",
         )
-        show_live_pose = st.checkbox("Show live pose overlay", value=False)
         show_pipeline_stages = st.checkbox("Inspect pipeline stages", value=False)
+        camera_index = st.number_input("Camera index", min_value=0, max_value=4, value=0, step=1)
+
+        if st.button("Reload neural weights", width="stretch"):
+            ok_reload = tryon_service.reload_neural_weights()
+            st.caption("Neural checkpoint loaded." if ok_reload else "Checkpoint not found yet.")
 
         st.markdown("---")
-        st.caption("Connected Modules")
-        for mod_name, info in engine.get_module_status().items():
-            state_lbl = "Ready" if info.get("connected") else "Pending"
-            st.caption(f"{mod_name} — {state_lbl} ({info.get('owner')})")
+        st.caption("Connected Architecture")
+        for mod_name, info in tryon_service.get_module_status().items():
+            badge = "Ready" if info.get("connected") else "Pending"
+            st.caption(f"{mod_name} — {badge} ({info.get('owner')})")
 
     session_config = TryOnConfig(
         engine_mode=engine_mode,
@@ -666,235 +212,214 @@ with st.sidebar:
 
 
 # ---------------------------------------------------------------------------
-# Editorial Top Header
+# Editorial Header & Top Mode Switcher (4 Complete Modes)
 # ---------------------------------------------------------------------------
-if active_garment_label:
-    short_label = (
-        active_garment_label[:38] + "..."
-        if len(active_garment_label) > 41
-        else active_garment_label
-    )
-    status_chip_html = (
-        f'<div class="atelier-status-chip">'
-        f'<span class="atelier-status-dot"></span>'
-        f'<span>Trying on: {html.escape(short_label)}</span>'
-        f"</div>"
-    )
-else:
-    status_chip_html = (
-        '<div class="atelier-status-chip">'
-        '<span class="atelier-status-dot idle"></span>'
-        "<span>No garment selected</span>"
-        "</div>"
-    )
+render_topbar(active_garment, live_running=camera_service.is_running)
 
-st.markdown(
-    f"""
-    <div class="atelier-topbar">
-        <div class="atelier-brand-group">
-            <h1 class="atelier-wordmark">ATELIER</h1>
-            <span class="atelier-tagline">Virtual Fitting Room</span>
-        </div>
-        {status_chip_html}
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
-
-
-# ---------------------------------------------------------------------------
-# Main Fitting Stage
-# ---------------------------------------------------------------------------
-image_source = st.radio(
-    "Fitting mode",
-    ["Live Mirror", "Camera Snapshot", "Upload Photo"],
+studio_mode = st.radio(
+    "Studio mode",
+    ["Live Mirror", "Studio Photo", "Compare Modes", "Model & Analytics"],
     horizontal=True,
     label_visibility="collapsed",
 )
 
-if image_source != "Live Mirror" and st.session_state.live_mirror_running:
+# Guarantee hardware webcam is released immediately whenever user leaves Live Mirror
+if studio_mode != "Live Mirror" and (st.session_state.live_mirror_running or camera_service.is_running):
+    camera_service.stop()
     st.session_state.live_mirror_running = False
-    engine.reset_session()
+    tryon_service.reset_session()
 
-left_col, right_col = st.columns([1.0, 1.2], gap="large")
 
-with left_col:
-    with st.container(border=True):
-        st.markdown('<div class="section-kicker">Step 01</div>', unsafe_allow_html=True)
-        st.markdown('<h2 class="section-heading">Your Frame</h2>', unsafe_allow_html=True)
+# ---------------------------------------------------------------------------
+# MODE 1: LIVE MIRROR (Non-blocking Background Camera + @st.fragment Streaming)
+# ---------------------------------------------------------------------------
+if studio_mode == "Live Mirror":
+    left_col, right_col = st.columns([0.92, 1.38], gap="large")
 
-        person_rgb: np.ndarray | None = None
-        person_hash: str | None = None
+    with left_col:
+        with st.container(border=True):
+            st.markdown('<div class="section-kicker">Camera Control</div>', unsafe_allow_html=True)
+            st.markdown('<h2 class="section-heading">Live Studio</h2>', unsafe_allow_html=True)
 
-        if image_source == "Camera Snapshot":
-            cam_file = st.camera_input("Camera snapshot", label_visibility="collapsed")
-            if cam_file is not None:
-                person_rgb, person_hash, p_err = _decode_uploaded_image(cam_file, keep_alpha=False)
-                if p_err:
-                    st.error(p_err)
-                elif person_rgb is not None:
-                    st.image(person_rgb, width="stretch")
+            is_active = st.session_state.live_mirror_running and camera_service.is_running
+            b1, b2 = st.columns(2, gap="small")
+            with b1:
+                if st.button("Start Mirror", type="primary", width="stretch", disabled=is_active):
+                    ok_cam, err_cam = camera_service.start(camera_index=int(camera_index))
+                    if ok_cam:
+                        st.session_state.live_mirror_running = True
+                        st.session_state.live_camera_error = None
+                        tryon_service.reset_session()
+                    else:
+                        st.session_state.live_mirror_running = False
+                        st.session_state.live_camera_error = err_cam
+                    st.rerun()
+            with b2:
+                if st.button("Stop", type="secondary", width="stretch", disabled=not is_active):
+                    camera_service.stop()
+                    st.session_state.live_mirror_running = False
+                    tryon_service.reset_session()
+                    st.rerun()
+
+            st.session_state.live_show_pose = st.checkbox(
+                "Show live body keypoints",
+                value=st.session_state.live_show_pose,
+            )
+
+            if st.session_state.live_camera_error:
+                st.error(st.session_state.live_camera_error)
+
+            pose_slot = st.empty()
+            if not is_active:
+                render_placeholder(
+                    "Camera ready",
+                    "Click Start Mirror to open your laptop camera immediately. You can browse and switch garments below live without stopping the camera.",
+                )
+            elif not st.session_state.live_show_pose:
+                render_placeholder(
+                    "Mirror streaming",
+                    "Stand or sit roughly 1 to 1.5 meters from the webcam. Click any garment in the Collection below to switch pieces live.",
+                )
+
+    with right_col:
+        with st.container(border=True):
+            st.markdown('<div class="section-kicker">Live Output</div>', unsafe_allow_html=True)
+            st.markdown('<h2 class="section-heading">Fitting Mirror</h2>', unsafe_allow_html=True)
+
+            if st.session_state.live_mirror_running and camera_service.is_running:
+
+                @st.fragment(run_every=0.09)
+                def _live_mirror_stream() -> None:
+                    snap = camera_service.read_latest()
+                    if not snap.is_running:
+                        if snap.last_error:
+                            st.error(snap.last_error)
+                        st.session_state.live_mirror_running = False
+                        return
+                    if snap.frame_bgr is None:
+                        render_placeholder("Warming up camera", "Waiting for the first frame from your webcam...")
+                        return
+
+                    out_rgb, pose_vis, res = tryon_service.process_live_frame(
+                        snap.frame_bgr,
+                        garment_key=active_garment.key,
+                        garment_source=active_garment.source,
+                        clothing_type=active_garment.clothing_type,
+                        config=session_config,
+                        fast_live_seg=fast_live_seg,
+                        show_pose=bool(st.session_state.live_show_pose),
+                    )
+                    st.image(out_rgb, width="stretch")
+
+                    if st.session_state.live_show_pose and pose_vis is not None:
+                        pose_slot.image(pose_vis, caption="Live Body Tracking", width="stretch")
+
+                    if res is not None:
+                        mode_tag = res.mode_used.replace("fast_warp_", "").upper()
+                        render_telemetry_strip(
+                            active_garment.label,
+                            f"{res.fps:.1f} FPS · {res.timings_ms.get('total_ms', 0):.0f} ms · {mode_tag} · {res.alignment_status}",
+                        )
+                    else:
+                        render_telemetry_strip(
+                            "Live Camera Preview",
+                            f"{snap.resolution[0]}x{snap.resolution[1]} · Click Try On on any piece below",
+                        )
+
+                _live_mirror_stream()
             else:
-                st.caption("Stand or sit ~1 m from the camera with both shoulders clearly visible.")
+                render_placeholder(
+                    "Start Mirror to begin",
+                    "The camera starts immediately on click — even before choosing a garment — and lets you change pieces live.",
+                )
 
-        elif image_source == "Upload Photo":
-            uploaded = st.file_uploader(
-                "Upload a front-facing photo",
-                type=["jpg", "jpeg", "png"],
+
+# ---------------------------------------------------------------------------
+# MODE 2: STUDIO PHOTO (Upload Photo or Camera Snapshot)
+# ---------------------------------------------------------------------------
+elif studio_mode == "Studio Photo":
+    left_col, right_col = st.columns([1.0, 1.2], gap="large")
+    person_rgb = None
+    person_hash = None
+
+    with left_col:
+        with st.container(border=True):
+            st.markdown('<div class="section-kicker">Step 01</div>', unsafe_allow_html=True)
+            st.markdown('<h2 class="section-heading">Your Photo</h2>', unsafe_allow_html=True)
+
+            photo_method = st.radio(
+                "Photo source",
+                ["Upload Photo", "Camera Snapshot"],
+                horizontal=True,
                 label_visibility="collapsed",
             )
-            if uploaded is not None:
-                person_rgb, person_hash, p_err = _decode_uploaded_image(uploaded, keep_alpha=False)
-                if p_err:
-                    st.error(p_err)
-                elif person_rgb is not None:
-                    st.image(person_rgb, width="stretch")
+            if photo_method == "Camera Snapshot":
+                cam_file = st.camera_input("Snapshot", label_visibility="collapsed")
+                if cam_file is not None:
+                    person_rgb, person_hash, p_err = decode_uploaded_image(cam_file)
+                    if p_err:
+                        st.error(p_err)
+                    elif person_rgb is not None:
+                        st.image(person_rgb, width="stretch")
+                else:
+                    st.caption("Position yourself ~1 m from the camera with both shoulders clearly visible.")
             else:
-                _render_placeholder(
-                    "Upload a portrait or full-body photo",
-                    "Front-facing photos in even room lighting produce the cleanest drape and collar alignment.",
+                uploaded = st.file_uploader(
+                    "Upload front-facing photo",
+                    type=["jpg", "jpeg", "png"],
+                    label_visibility="collapsed",
                 )
-
-        else:
-            ctl1, ctl2 = st.columns(2, gap="small")
-            with ctl1:
-                if st.button(
-                    "Start Mirror",
-                    type="primary",
-                    width="stretch",
-                    disabled=st.session_state.live_mirror_running,
-                ):
-                    st.session_state.live_mirror_running = True
-                    st.rerun()
-            with ctl2:
-                if st.button(
-                    "Stop",
-                    type="secondary",
-                    width="stretch",
-                    disabled=not st.session_state.live_mirror_running,
-                ):
-                    st.session_state.live_mirror_running = False
-                    engine.reset_session()
-                    st.rerun()
-
-            live_pose_placeholder = st.empty()
-            if not st.session_state.live_mirror_running:
-                _render_placeholder(
-                    "Camera standing by",
-                    "Position yourself roughly 1 to 1.5 meters from the laptop camera so both shoulders remain in frame, then start the mirror.",
-                )
-            elif not show_live_pose:
-                _render_placeholder(
-                    "Live tracking active",
-                    "Your dressed preview is streaming on the right. Enable 'Show live pose overlay' under Engineering Controls to inspect tracking points.",
-                )
-
-with right_col:
-    with st.container(border=True):
-        st.markdown('<div class="section-kicker">Step 02</div>', unsafe_allow_html=True)
-        st.markdown('<h2 class="section-heading">Fitting Preview</h2>', unsafe_allow_html=True)
-
-        if image_source == "Live Mirror":
-            if active_garment_source is None:
-                _render_placeholder(
-                    "Select a garment first",
-                    "Browse the collection below and click Try On on any piece before starting the live mirror.",
-                )
-            elif st.session_state.live_mirror_running:
-                frame_placeholder = st.empty()
-                metrics_placeholder = st.empty()
-                try:
-                    prepared_garment = engine.garment_loader.load(
-                        active_garment_source,
-                        clothing_type=active_garment_type,
-                        config=session_config,
+                if uploaded is not None:
+                    person_rgb, person_hash, p_err = decode_uploaded_image(uploaded)
+                    if p_err:
+                        st.error(p_err)
+                    elif person_rgb is not None:
+                        st.image(person_rgb, width="stretch")
+                else:
+                    render_placeholder(
+                        "Upload a portrait or full-body photo",
+                        "Front-facing photos in even room lighting deliver the sharpest collar and sleeve drape.",
                     )
-                    live_seg_method = "mediapipe_binary" if fast_live_seg else None
-                    with engine.open_laptop_camera(camera_index=0) as cam:
-                        while st.session_state.live_mirror_running:
-                            ok, bgr_frame = cam.read_frame()
-                            if not ok or bgr_frame is None:
-                                if cam.should_abort_on_failures():
-                                    st.error("Camera stream disconnected.")
-                                    st.session_state.live_mirror_running = False
-                                    break
-                                time.sleep(0.01)
-                                continue
-                            res = engine.process_bgr_frame(
-                                frame_bgr=bgr_frame,
-                                garment=prepared_garment,
-                                clothing_type=active_garment_type,
-                                is_live_video=True,
-                                return_intermediates=show_live_pose,
-                                config=session_config,
-                                segmentation_method=live_seg_method,
-                            )
-                            if show_live_pose and "pose_overlay" in res.intermediates:
-                                live_pose_placeholder.image(
-                                    res.intermediates["pose_overlay"],
-                                    caption=f"Body tracking · {res.alignment_status}",
-                                    width="stretch",
-                                )
-                            frame_placeholder.image(res.final_frame, width="stretch")
-                            metrics_placeholder.markdown(
-                                f"""
-                                <div class="telemetry-strip">
-                                    <span><strong>{html.escape(active_garment_label)}</strong></span>
-                                    <span>{res.fps:.1f} FPS &nbsp;·&nbsp; {res.timings_ms.get('total_ms', 0):.0f} ms &nbsp;·&nbsp; {html.escape(res.mode_used.replace('fast_warp_', '').upper())}</span>
-                                </div>
-                                """,
-                                unsafe_allow_html=True,
-                            )
-                except Exception as exc:
-                    st.error(f"Unable to open laptop camera: {exc}")
-                    st.session_state.live_mirror_running = False
-            else:
-                _render_placeholder(
-                    "Ready for live fitting",
-                    f"Selected: {active_garment_label}. Click Start Mirror on the left to preview the fit in real time.",
-                )
 
-        else:
-            if person_rgb is not None and active_garment_source is not None:
-                run_cache_key = (
+    with right_col:
+        with st.container(border=True):
+            st.markdown('<div class="section-kicker">Step 02</div>', unsafe_allow_html=True)
+            st.markdown('<h2 class="section-heading">Fitting Preview</h2>', unsafe_allow_html=True)
+
+            if person_rgb is not None and active_garment.source is not None:
+                run_key = (
                     person_hash,
-                    active_garment_key,
+                    active_garment.key,
                     json.dumps(session_config.to_dict(), sort_keys=True),
                     show_pipeline_stages,
                 )
                 if (
-                    st.session_state.cached_tryon_key == run_cache_key
+                    st.session_state.cached_tryon_key == run_key
                     and isinstance(st.session_state.cached_tryon_result, TryOnResult)
                 ):
-                    result: TryOnResult = st.session_state.cached_tryon_result
+                    result = st.session_state.cached_tryon_result
                 else:
                     with st.spinner("Fitting garment..."):
-                        result = engine.process_frame(
-                            frame=person_rgb,
-                            garment=active_garment_source,
-                            clothing_type=active_garment_type,
-                            is_live_video=False,
-                            return_intermediates=show_pipeline_stages,
+                        result = tryon_service.process_photo(
+                            person_rgb,
+                            garment_source=active_garment.source,
+                            clothing_type=active_garment.clothing_type,
                             config=session_config,
+                            return_intermediates=show_pipeline_stages,
                         )
-                    st.session_state.cached_tryon_key = run_cache_key
+                    st.session_state.cached_tryon_key = run_key
                     st.session_state.cached_tryon_result = result
 
                 if result.success:
                     st.image(result.final_frame, width="stretch")
-                    st.markdown(
-                        f"""
-                        <div class="telemetry-strip">
-                            <span><strong>{html.escape(active_garment_label)}</strong></span>
-                            <span>{result.timings_ms.get('total_ms', 0):.0f} ms &nbsp;·&nbsp; {result.fps:.1f} FPS &nbsp;·&nbsp; {html.escape(result.mode_used.replace('fast_warp_', '').upper())}</span>
-                        </div>
-                        """,
-                        unsafe_allow_html=True,
+                    render_telemetry_strip(
+                        active_garment.label,
+                        f"{result.timings_ms.get('total_ms', 0):.0f} ms · {result.fps:.1f} FPS · {result.mode_used.upper()}",
                     )
                     st.write("")
                     st.download_button(
                         label="Save Look (PNG)",
-                        data=_rgb_to_png_bytes(result.final_frame),
+                        data=rgb_to_png_bytes(result.final_frame),
                         file_name="atelier_fitting_result.png",
                         mime="image/png",
                         type="primary",
@@ -905,132 +430,159 @@ with right_col:
                     st.image(result.final_frame, width="stretch")
 
                 if show_pipeline_stages and result.intermediates:
-                    with st.expander("Pipeline Stages & Diagnostics", expanded=True):
+                    with st.expander("Pipeline Stages & Timings", expanded=True):
                         stage_cols = st.columns(4)
-                        stage_specs = [
-                            ("garment_cutout", "01 · Garment Cutout"),
-                            ("pose_overlay", "02 · Pose & Alignment"),
-                            ("agnostic_image", "03 · Agnostic Mask"),
-                            ("warped_garment", "04 · Warped Garment"),
-                        ]
-                        for col, (key, title) in zip(stage_cols, stage_specs):
-                            if key in result.intermediates:
-                                col.image(
-                                    result.intermediates[key],
-                                    caption=title,
-                                    width="stretch",
-                                )
+                        for col, (k, ttl) in zip(
+                            stage_cols,
+                            [
+                                ("garment_cutout", "01 · Garment Cutout"),
+                                ("pose_overlay", "02 · Pose & Alignment"),
+                                ("agnostic_image", "03 · Agnostic Mask"),
+                                ("warped_garment", "04 · Warped Garment"),
+                            ],
+                        ):
+                            if k in result.intermediates:
+                                col.image(result.intermediates[k], caption=ttl, width="stretch")
                         st.json(result.timings_ms)
-
-            elif active_garment_source is None:
-                _render_placeholder(
-                    "Choose a piece from the collection",
-                    "Browse below and select Try On on any garment, or upload your own piece from the sidebar.",
+            elif active_garment.source is None:
+                render_placeholder(
+                    "Choose a piece below",
+                    "Select Try On on any garment in the Collection or upload a garment image from the sidebar.",
                 )
             else:
-                _render_placeholder(
+                render_placeholder(
                     "Waiting for your photo",
-                    "Capture a snapshot or upload a photo on the left to preview how this piece fits.",
+                    "Upload a photo or capture a snapshot on the left to generate the fitting preview.",
                 )
 
 
 # ---------------------------------------------------------------------------
-# Editorial Wardrobe Collection Grid
+# MODE 3: COMPARE MODES (Original vs Precision Warp vs Trained Neural Refiner)
 # ---------------------------------------------------------------------------
-st.divider()
+elif studio_mode == "Compare Modes":
+    with st.container(border=True):
+        st.markdown('<div class="section-kicker">Side-by-Side Evaluation</div>', unsafe_allow_html=True)
+        st.markdown('<h2 class="section-heading">Compare Fitting Engines</h2>', unsafe_allow_html=True)
 
-if not catalog:
-    st.warning("Catalog metadata not found (`Dataset/Catalog/catalog_metadata.json`).")
-else:
-    filtered_items = []
-    normalized_search = search_text.strip().casefold()
-    for item in category_items:
-        if selected_type != "All" and item.get("clothing_type") != selected_type:
-            continue
-        if selected_color != "All colors" and item.get("color") != selected_color:
-            continue
-        searchable_text = f"{display_name(item)} {item.get('product_id', '')}".casefold()
-        if normalized_search and normalized_search not in searchable_text:
-            continue
-        filtered_items.append(item)
-
-    hdr_left, hdr_right = st.columns([3, 2])
-    with hdr_left:
-        st.markdown('<div class="section-kicker">Wardrobe</div>', unsafe_allow_html=True)
-        st.markdown(
-            f'<h2 class="section-heading">Collection <span style="font-family:Plus Jakarta Sans,sans-serif;font-size:0.85rem;font-weight:400;color:#6B6863;margin-left:0.45rem;">{len(filtered_items):,} pieces</span></h2>',
-            unsafe_allow_html=True,
+        cmp_upload = st.file_uploader(
+            "Upload a photo to compare Geometric Warp vs Trained Neural Refiner",
+            type=["jpg", "jpeg", "png"],
+            key="compare_uploader",
         )
+        cmp_rgb, cmp_hash, cmp_err = decode_uploaded_image(cmp_upload)
+        if cmp_err:
+            st.error(cmp_err)
 
-    if not filtered_items:
-        st.caption("No garments match the current filters.")
-    else:
-        total_pages = max(1, (len(filtered_items) + PAGE_SIZE - 1) // PAGE_SIZE)
-        st.session_state.catalog_page = min(st.session_state.catalog_page, total_pages - 1)
+        if cmp_rgb is not None and active_garment.source is not None:
+            cmp_key = (cmp_hash, active_garment.key, json.dumps(session_config.to_dict(), sort_keys=True))
+            if st.session_state.cached_compare_key == cmp_key and st.session_state.cached_compare_result is not None:
+                bundle = st.session_state.cached_compare_result
+            else:
+                with st.spinner("Running side-by-side comparison..."):
+                    bundle = tryon_service.compare_modes(
+                        cmp_rgb,
+                        garment_source=active_garment.source,
+                        clothing_type=active_garment.clothing_type,
+                        base_config=session_config,
+                    )
+                st.session_state.cached_compare_key = cmp_key
+                st.session_state.cached_compare_result = bundle
 
-        with hdr_right:
-            st.write("")
-            p_prev, p_info, p_next = st.columns([1, 1.3, 1], gap="small")
-            with p_prev:
-                if st.button(
-                    "Previous",
-                    disabled=st.session_state.catalog_page == 0,
-                    width="stretch",
-                ):
-                    st.session_state.catalog_page -= 1
-                    st.rerun()
-            with p_info:
-                st.markdown(
-                    f'<div style="text-align:center;font-size:0.78rem;color:#6B6863;padding-top:0.5rem;">'
-                    f"Page {st.session_state.catalog_page + 1} / {total_pages}"
-                    f"</div>",
-                    unsafe_allow_html=True,
+            c1, c2, c3 = st.columns(3, gap="medium")
+            with c1:
+                st.caption("01 · Original Photo")
+                st.image(bundle.original_rgb, width="stretch")
+            with c2:
+                st.caption(
+                    f"02 · Geometric Warp ({bundle.fast_warp.timings_ms.get('total_ms', 0):.0f} ms)"
                 )
-            with p_next:
-                if st.button(
-                    "Next",
-                    disabled=st.session_state.catalog_page >= total_pages - 1,
-                    width="stretch",
-                ):
-                    st.session_state.catalog_page += 1
-                    st.rerun()
-
-        start = st.session_state.catalog_page * PAGE_SIZE
-        visible_items = filtered_items[start : start + PAGE_SIZE]
-
-        cols_per_row = 6
-        for row_start in range(0, len(visible_items), cols_per_row):
-            cards = st.columns(cols_per_row, gap="medium")
-            for card, item in zip(cards, visible_items[row_start : row_start + cols_per_row]):
-                product_id = str(item.get("product_id", ""))
-                is_selected = product_id == st.session_state.selected_product_id
-                img_path = image_for(item)
-                uri = _image_file_data_uri(str(img_path)) if img_path else None
-                name = display_name(item)
-                color_txt = str(item.get("color") or "—")
-                cat_txt = str(item.get("target_category") or "—")
-
-                with card:
-                    frame_cls = "catalog-frame active" if is_selected else "catalog-frame"
-                    img_html = (
-                        f'<img src="{uri}" alt="{html.escape(name)}" loading="lazy" />'
-                        if uri
-                        else '<span style="font-size:0.72rem;color:#94908A;">Unavailable</span>'
+                st.image(bundle.fast_warp.final_frame, width="stretch")
+            with c3:
+                if bundle.neural is not None:
+                    st.caption(
+                        f"03 · Trained Neural Refiner ({bundle.neural.timings_ms.get('total_ms', 0):.0f} ms)"
                     )
-                    st.markdown(
-                        f"""
-                        <div class="{frame_cls}">{img_html}</div>
-                        <div class="catalog-title" title="{html.escape(name)}">{html.escape(name)}</div>
-                        <div class="catalog-meta">{html.escape(cat_txt)} · {html.escape(color_txt)}</div>
-                        """,
-                        unsafe_allow_html=True,
+                    st.image(bundle.neural.final_frame, width="stretch")
+                else:
+                    render_placeholder(
+                        "Neural checkpoint pending",
+                        "Once training finishes, the trained neural try-on output appears here automatically.",
                     )
-                    if st.button(
-                        "Selected" if is_selected else "Try On",
-                        key=f"select-{product_id}",
-                        type="primary" if is_selected else "secondary",
-                        width="stretch",
-                    ):
-                        st.session_state.selected_product_id = product_id
-                        st.session_state.confirmed_product_id = product_id
-                        st.rerun()
+        else:
+            render_placeholder(
+                "Upload a photo and select a piece",
+                "Compare the original frame, geometric TPS warp, and trained neural refiner side by side.",
+            )
+
+
+# ---------------------------------------------------------------------------
+# MODE 4: MODEL & ANALYTICS (Real Training Curves & Anti-Overfitting Audit)
+# ---------------------------------------------------------------------------
+else:
+    report = tryon_service.load_training_report()
+    with st.container(border=True):
+        st.markdown('<div class="section-kicker">Validation & Generalization</div>', unsafe_allow_html=True)
+        st.markdown('<h2 class="section-heading">Trained Model Analytics</h2>', unsafe_allow_html=True)
+
+        if report is None:
+            render_placeholder(
+                "Training report not generated yet",
+                "Run `python 04_Virtual_TryOn/train_neural_refiner.py` to train the model and populate held-out validation curves here.",
+            )
+        else:
+            test_m = report.get("held_out_test", {})
+            anti = report.get("anti_overfitting", {})
+            splits = report.get("dataset_splits", {})
+
+            m1, m2, m3, m4 = st.columns(4, gap="medium")
+            with m1:
+                render_metric_card(
+                    "Held-Out Test SSIM",
+                    f"{test_m.get('ssim', 0.0):.4f}",
+                    f"Warp baseline: {test_m.get('warp_baseline_ssim', 0.0):.4f}",
+                )
+            with m2:
+                render_metric_card(
+                    "Held-Out Test PSNR",
+                    f"{test_m.get('psnr', 0.0):.2f} dB",
+                    f"Warp baseline: {test_m.get('warp_baseline_psnr', 0.0):.2f} dB",
+                )
+            with m3:
+                gap = float(anti.get("overfit_gap_at_best", 0.0))
+                render_metric_card(
+                    "Val - Train Gap",
+                    f"{gap:+.4f}",
+                    f"Best epoch: {anti.get('best_epoch', '—')} · Dropout {anti.get('dropout2d', 0.15)}",
+                )
+            with m4:
+                render_metric_card(
+                    "Dataset Split",
+                    f"{splits.get('train', 0)} / {splits.get('val', 0)} / {splits.get('test', 0)}",
+                    f"Train / Val / Test · {report.get('gpu_name', 'CPU')}",
+                )
+
+            st.write("")
+            curves_p = Path(report["curves_path"])
+            if curves_p.is_file():
+                st.caption("Training vs Validation Convergence (Anti-Overfitting Verification)")
+                st.image(str(curves_p), width="stretch")
+
+            grid_p = Path(report["grid_path"])
+            if grid_p.is_file():
+                st.write("")
+                st.caption("Unseen Held-Out Test Subjects: Agnostic · Warped · Warp Baseline · Trained Neural · Ground Truth")
+                st.image(str(grid_p), width="stretch")
+
+
+# ---------------------------------------------------------------------------
+# Wardrobe Collection Grid (Always visible & clickable even while Live Mirror runs!)
+# ---------------------------------------------------------------------------
+if studio_mode != "Model & Analytics":
+    st.divider()
+    filtered_items = catalog_repo.filter_items(
+        department=selected_department,
+        clothing_type=selected_type,
+        color=selected_color,
+        query=search_text,
+    )
+    render_collection_grid(catalog_repo, filtered_items, page_size=18, cols_per_row=6)

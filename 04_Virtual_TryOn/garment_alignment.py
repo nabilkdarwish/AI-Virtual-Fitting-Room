@@ -164,6 +164,50 @@ def _estimate_keypoints_from_mask(person_mask: np.ndarray | None) -> dict[str, t
     }
 
 
+def _measure_silhouette_half_widths(
+    person_mask: np.ndarray | None,
+    sh_mid: np.ndarray,
+    u_down: np.ndarray,
+    shoulder_width: float,
+    torso_h: float,
+) -> tuple[float | None, float | None]:
+    """
+    Measure actual outer shoulder and waist half-widths from `person_mask` around the torso spine.
+
+    Returns `(shoulder_half_px, waist_half_px)` or `(None, None)` when silhouette cues are unreliable.
+    """
+    if person_mask is None or person_mask.ndim != 2:
+        return None, None
+    h, w = person_mask.shape[:2]
+
+    def _span_at(pt: np.ndarray) -> float | None:
+        cy = int(round(float(pt[1])))
+        cx = int(round(float(pt[0])))
+        if not (4 <= cy < h - 4 and 4 <= cx < w - 4):
+            return None
+        row = person_mask[max(0, cy - 2) : min(h, cy + 3), :] >= 128
+        occ = np.any(row, axis=0)
+        xs = np.where(occ)[0]
+        if len(xs) < 8:
+            return None
+        # Keep the contiguous silhouette segment containing the spine center cx
+        splits = np.where(np.diff(xs) > 3)[0] + 1
+        for run in np.split(xs, splits):
+            if run[0] <= cx <= run[-1]:
+                return 0.5 * float(run[-1] - run[0])
+        return None
+
+    sh_sil = _span_at(sh_mid + u_down * (0.14 * torso_h))
+    waist_sil = _span_at(sh_mid + u_down * (0.58 * torso_h))
+
+    # Reject corrupted or wildly wide background blobs via anatomical ratios
+    if sh_sil is not None and not (0.52 * shoulder_width <= sh_sil <= 0.95 * shoulder_width):
+        sh_sil = None
+    if waist_sil is not None and not (0.40 * shoulder_width <= waist_sil <= 0.92 * shoulder_width):
+        waist_sil = None
+    return sh_sil, waist_sil
+
+
 def _ordered_pair(
     p1: tuple[float, float],
     p2: tuple[float, float],
@@ -273,18 +317,43 @@ def compute_garment_alignment(
         t_hem_r = t_hem_c + u_right * hem_half_w
     else:
         # Upper-body / outerwear / dress alignment anchored cleanly on shoulders and hips
+        # Refine torso width subtly using actual outer body silhouette when available
+        sil_sh_half, sil_waist_half = _measure_silhouette_half_widths(
+            person_mask, sh_mid, u_down, shoulder_width, torso_h
+        )
         # Collar sits at the base of the neck (just above shoulder line), strictly above shoulders
         collar_pt = sh_mid - u_down * (config.collar_above_shoulder_ratio * shoulder_width) + vert_shift
         # Garment shoulders sit right on top of the shoulder joints (cleanly below collar_pt, monotonic Y)
-        garment_sh_half = 0.5 * shoulder_width * (width_scale * 0.86)
+        pose_sh_half = 0.5 * shoulder_width * (width_scale * 0.86)
+        if sil_sh_half is not None:
+            garment_sh_half = float(
+                np.clip(
+                    0.58 * pose_sh_half + 0.42 * (sil_sh_half * config.fit_scale_multiplier * 0.96),
+                    0.78 * pose_sh_half,
+                    1.22 * pose_sh_half,
+                )
+            )
+        else:
+            garment_sh_half = pose_sh_half
+
         sh_y_offset = max(0.0, min(0.05, config.collar_above_shoulder_ratio - 0.14))
         t_sh_l = sh_mid - u_right * garment_sh_half - u_down * (sh_y_offset * shoulder_width) + vert_shift
         t_sh_r = sh_mid + u_right * garment_sh_half - u_down * (sh_y_offset * shoulder_width) + vert_shift
 
-        # Subtle torso taper between shoulders and hips
+        # Subtle torso taper between shoulders and hips (silhouette-informed when clean)
         body_mid_span = 0.5 * (shoulder_width + hip_width)
-        waist_half = 0.5 * body_mid_span * (width_scale * 0.78)
-        hem_half = 0.5 * hip_width * (width_scale * 0.90)
+        pose_waist_half = 0.5 * body_mid_span * (width_scale * 0.78)
+        if sil_waist_half is not None:
+            waist_half = float(
+                np.clip(
+                    0.60 * pose_waist_half + 0.40 * (sil_waist_half * config.fit_scale_multiplier * 0.96),
+                    0.78 * pose_waist_half,
+                    1.20 * pose_waist_half,
+                )
+            )
+        else:
+            waist_half = pose_waist_half
+        hem_half = max(0.5 * hip_width * (width_scale * 0.90), waist_half * 1.04)
 
         garment_total_h = torso_h * height_scale
         hem_drop = max(

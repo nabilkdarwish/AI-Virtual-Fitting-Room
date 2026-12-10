@@ -470,6 +470,54 @@ def _row_span(
     return float(xs.min()), float(xs.max()), float(y)
 
 
+def _central_torso_span(
+    mask: np.ndarray,
+    y_ratio: float,
+    center_x: float,
+    fallback_x: tuple[float, float],
+) -> tuple[float, float, float]:
+    """
+    Return `(x_left, x_right, y)` of the contiguous central torso foreground run near `y_ratio`.
+
+    Ignoring disconnected side sleeve islands prevents long-sleeve shirts, sweaters, and jackets
+    from pulling waist/hem control points out to the sleeve cuffs during TPS warping.
+    """
+    h, w = mask.shape[:2]
+    y = int(np.clip(round(y_ratio * (h - 1)), 0, h - 1))
+    band_top = max(0, y - max(1, h // 40))
+    band_bot = min(h, y + max(2, h // 40) + 1)
+    band = mask[band_top:band_bot, :]
+    occ = np.any(band > 0, axis=0)
+    xs = np.where(occ)[0]
+    if len(xs) < 4:
+        return fallback_x[0], fallback_x[1], float(y)
+
+    # Split occupied columns into contiguous runs
+    splits = np.where(np.diff(xs) > 2)[0] + 1
+    runs = np.split(xs, splits)
+    if len(runs) == 1:
+        return float(runs[0][0]), float(runs[0][-1]), float(y)
+
+    # Pick the contiguous run enclosing center_x (or the widest run closest to center_x)
+    best_run = None
+    best_score = float("inf")
+    for run in runs:
+        if len(run) < 4:
+            continue
+        r_min, r_max = float(run[0]), float(run[-1])
+        if r_min <= center_x <= r_max:
+            best_run = run
+            break
+        dist = min(abs(center_x - r_min), abs(center_x - r_max))
+        if dist < best_score:
+            best_score = dist
+            best_run = run
+
+    if best_run is None:
+        return float(xs.min()), float(xs.max()), float(y)
+    return float(best_run[0]), float(best_run[-1]), float(y)
+
+
 def detect_garment_anchors(mask: np.ndarray) -> dict[str, tuple[float, float]]:
     """
     Detect structural anchor points on a cropped garment mask for accurate alignment & TPS warping.
@@ -510,41 +558,48 @@ def detect_garment_anchors(mask: np.ndarray) -> dict[str, tuple[float, float]]:
     )
     collar_y = float(np.clip(collar_y, y_min + 0.02 * gh, y_min + 0.16 * gh))
 
+    # Waist / mid-torso row (~62% down from garment top) using central contiguous run (sleeve-safe!)
+    waist_y_ratio = (y_min + 0.62 * gh) / max(1.0, float(h - 1))
+    w_l, w_r, w_y = _central_torso_span(
+        mask, waist_y_ratio, cx, (x_min + 0.20 * gw, x_max - 0.20 * gw)
+    )
+    torso_core_w = max(12.0, w_r - w_l)
+    torso_cx = 0.5 * (w_l + w_r)
+
+    # Bottom hem row (~92% down from garment top) using central contiguous run
+    hem_y_ratio = (y_min + 0.92 * gh) / max(1.0, float(h - 1))
+    h_l, h_r, h_y = _central_torso_span(mask, hem_y_ratio, torso_cx, (w_l, w_r))
+
     # Shoulder row: strictly below collar_y so source & target Y-ordering are always monotonic
-    # (prevents TPS neckline foldover artifacts on deep scoop/V-neck garments!)
     sh_target_y = max(y_min + 0.16 * gh, collar_y + 0.05 * gh)
     sh_y_ratio = sh_target_y / max(1.0, float(h - 1))
     sh_l, sh_r, sh_y = _row_span(
         mask, sh_y_ratio, (x_min + 0.15 * gw, x_max - 0.15 * gw)
     )
     sh_y = max(sh_y, collar_y + max(2.0, 0.04 * gh))
-    # Pull shoulder anchors slightly inward if sleeves flare horizontally wide
+
+    # Cap shoulder anchor span relative to central torso width so outstretched sleeves don't shrink torso
     sh_span = sh_r - sh_l
-    if sh_span > 0.85 * gw:
-        inset = 0.14 * sh_span
+    max_sh_span = max(torso_core_w * 1.28, 0.55 * gw)
+    if sh_span > max_sh_span:
+        sh_mid = 0.5 * (sh_l + sh_r)
+        sh_l = sh_mid - 0.5 * max_sh_span
+        sh_r = sh_mid + 0.5 * max_sh_span
+    elif sh_span > 0.85 * gw:
+        inset = 0.12 * sh_span
         sh_l += inset
         sh_r -= inset
-
-    # Waist / mid-torso row (~62% down from garment top)
-    waist_y_ratio = (y_min + 0.62 * gh) / max(1.0, float(h - 1))
-    w_l, w_r, w_y = _row_span(
-        mask, waist_y_ratio, (x_min + 0.20 * gw, x_max - 0.20 * gw)
-    )
-
-    # Bottom hem row (~94% down from garment top)
-    hem_y_ratio = (y_min + 0.94 * gh) / max(1.0, float(h - 1))
-    h_l, h_r, h_y = _row_span(mask, hem_y_ratio, (w_l, w_r))
 
     chest_y = y_min + 0.36 * gh
 
     return {
-        "collar_center": (cx, collar_y),
+        "collar_center": (torso_cx, collar_y),
         "left_shoulder": (sh_l, sh_y),
         "right_shoulder": (sh_r, sh_y),
-        "chest_center": (cx, chest_y),
+        "chest_center": (torso_cx, chest_y),
         "left_waist": (w_l, w_y),
         "right_waist": (w_r, w_y),
-        "waist_center": (0.5 * (w_l + w_r), w_y),
+        "waist_center": (torso_cx, w_y),
         "left_hem": (h_l, h_y),
         "right_hem": (h_r, h_y),
         "hem_center": (0.5 * (h_l + h_r), h_y),

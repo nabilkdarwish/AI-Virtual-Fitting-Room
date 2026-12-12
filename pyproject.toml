@@ -11,6 +11,7 @@ testpaths = [
     "02_Image_Processing/tests",
     "03_AI_Models/tests",
     "04_Virtual_TryOn/tests",
+    "05_Frontend_Backend/backend/tests",
     "Tests",
 ]
 python_files = ["test_*.py"]

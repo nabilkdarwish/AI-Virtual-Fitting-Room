@@ -27,6 +27,7 @@ for _p in (str(FRONTEND_DIR), str(TRYON_DIR)):
         sys.path.insert(0, _p)
 
 from services.camera_service import CameraStreamService  # noqa: E402
+from services.backend_service import BackendClient  # noqa: E402
 from services.catalog_service import CatalogRepository  # noqa: E402
 from services.tryon_service import TryOnService  # noqa: E402
 from tryon_config import TryOnConfig  # noqa: E402
@@ -62,6 +63,11 @@ def get_catalog_repo() -> CatalogRepository:
     return CatalogRepository(project_root=PROJECT_ROOT)
 
 
+@st.cache_resource(show_spinner=False)
+def get_backend_client() -> BackendClient:
+    return BackendClient()
+
+
 # ---------------------------------------------------------------------------
 # Bootstrap & Dependency Wiring
 # ---------------------------------------------------------------------------
@@ -76,6 +82,13 @@ init_session_state()
 tryon_service = get_tryon_service()
 camera_service = get_camera_service()
 catalog_repo = get_catalog_repo()
+backend_client = get_backend_client()
+
+if "backend_session_id" not in st.session_state:
+    backend_session = backend_client.create_session()
+    st.session_state.backend_session_id = (
+        backend_session.get("session_id") if backend_session else None
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -95,6 +108,7 @@ with st.sidebar:
     active_garment = ActiveGarment(
         source=None, key="", clothing_type="Tops", label="", subtitle="", preview_uri=None
     )
+    selected_garment_id: str | None = None
 
     if custom_garment_file is not None:
         g_arr, g_hash, g_err = decode_uploaded_image(custom_garment_file, keep_alpha=True)
@@ -133,6 +147,72 @@ with st.sidebar:
                 st.rerun()
         else:
             st.caption("Choose any piece from the collection below or upload a garment photo.")
+
+    if custom_garment_file is None and "selected_item" in locals() and selected_item is not None:
+        selected_garment_id = str(selected_item.get("product_id") or "")
+
+    backend_session_id = st.session_state.get("backend_session_id")
+    if backend_session_id:
+        backend_client.update_session(
+            str(backend_session_id),
+            selected_garment_id=selected_garment_id,
+        )
+
+    with st.expander("Voice & Text Commands", expanded=False):
+        voice_text = st.text_input(
+            "Command",
+            placeholder="Next, Previous, Try OutFit, Fullscreen, Stop",
+            key="voice_command_text",
+            label_visibility="collapsed",
+        )
+        mic_col, text_col = st.columns(2, gap="small")
+        with mic_col:
+            listen_clicked = st.button("Listen", width="stretch")
+        with text_col:
+            apply_clicked = st.button("Apply", width="stretch")
+
+        voice_result = None
+        if listen_clicked:
+            voice_result = backend_client.listen_voice()
+        elif apply_clicked and voice_text.strip():
+            voice_result = backend_client.parse_voice_command(voice_text)
+
+        if voice_result:
+            command = voice_result.get("command")
+            st.caption(f"Recognized: {command or 'UNKNOWN'}")
+            catalog_items = catalog_repo.items
+            if catalog_items:
+                current_id = st.session_state.selected_product_id
+                ids = [str(item["product_id"]) for item in catalog_items]
+                if command == "NEXT":
+                    index = ids.index(current_id) if current_id in ids else -1
+                    st.session_state.selected_product_id = ids[(index + 1) % len(ids)]
+                    st.session_state.confirmed_product_id = st.session_state.selected_product_id
+                    st.rerun()
+                elif command == "PREVIOUS":
+                    index = ids.index(current_id) if current_id in ids else 0
+                    st.session_state.selected_product_id = ids[(index - 1) % len(ids)]
+                    st.session_state.confirmed_product_id = st.session_state.selected_product_id
+                    st.rerun()
+            if command == "FULLSCREEN" or command == "FULL_MIRROR":
+                backend_client.update_display("fullscreen")
+            elif command == "SPLIT_VIEW":
+                backend_client.update_display("split")
+            elif command == "STOP":
+                camera_service.stop()
+                st.session_state.live_mirror_running = False
+                st.rerun()
+            elif command == "START":
+                st.session_state.live_mirror_running = True
+                st.rerun()
+
+    backend_health = backend_client.health()
+    if backend_health:
+        st.caption(
+            f"Backend connected · {backend_health.get('catalog_items', 0)} catalog pieces"
+        )
+    else:
+        st.caption("Backend unavailable · direct UI pipeline active")
 
     st.divider()
 
@@ -235,10 +315,12 @@ if studio_mode == "Live Mirror":
     render_live_mirror_view(
         camera_service=camera_service,
         tryon_service=tryon_service,
+        backend_client=backend_client,
         active_garment=active_garment,
         session_config=session_config,
         fast_live_seg=fast_live_seg,
         camera_index=int(camera_index),
+        session_id=st.session_state.get("backend_session_id"),
     )
 elif studio_mode == "Studio Photo":
     render_studio_photo_view(

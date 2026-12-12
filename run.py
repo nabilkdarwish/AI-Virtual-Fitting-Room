@@ -13,6 +13,8 @@ import argparse
 import os
 import subprocess
 import sys
+import time
+import urllib.request
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -50,6 +52,46 @@ def launch_streamlit(port: int = 8501) -> int:
     ]
     print(f"[AI Virtual Fitting Room] Starting Streamlit UI with {py} ...")
     return subprocess.call(cmd, cwd=str(PROJECT_ROOT))
+
+
+def launch_backend(host: str = "127.0.0.1", port: int = 8000) -> subprocess.Popen:
+    py = _find_python_with_streamlit()
+    cmd = [
+        py,
+        "-m",
+        "uvicorn",
+        "backend.main:app",
+        "--host",
+        host,
+        "--port",
+        str(port),
+    ]
+    print(f"[AI Virtual Fitting Room] Starting FastAPI backend with {py} ...")
+    backend_dir = PROJECT_ROOT / "05_Frontend_Backend"
+    return subprocess.Popen(cmd, cwd=str(backend_dir))
+
+
+def launch_project(streamlit_port: int = 8501, backend_port: int = 8000) -> int:
+    backend = launch_backend(port=backend_port)
+    try:
+        health_url = f"http://127.0.0.1:{backend_port}/health"
+        for _ in range(40):
+            if backend.poll() is not None:
+                return backend.returncode or 1
+            try:
+                with urllib.request.urlopen(health_url, timeout=0.5) as response:
+                    if response.status == 200:
+                        break
+            except Exception:
+                time.sleep(0.25)
+        return launch_streamlit(port=streamlit_port)
+    finally:
+        if backend.poll() is None:
+            backend.terminate()
+            try:
+                backend.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                backend.kill()
 
 
 def run_opencv_webcam(garment_path: str | None = None, camera_index: int = 0) -> int:
@@ -146,13 +188,24 @@ def main() -> int:
         help="Try-on engine mode",
     )
     parser.add_argument("--port", type=int, default=8501, help="Streamlit server port")
+    parser.add_argument("--backend-port", type=int, default=8000, help="FastAPI server port")
+    parser.add_argument("--backend-only", action="store_true", help="Launch only the FastAPI backend")
     args = parser.parse_args()
 
     if args.photo and args.garment:
         return run_single_photo(args.photo, args.garment, args.out, args.mode)
     if args.webcam:
         return run_opencv_webcam(garment_path=args.garment, camera_index=args.camera)
-    return launch_streamlit(port=args.port)
+    if args.backend_only:
+        backend = launch_backend(port=args.backend_port)
+        try:
+            return backend.wait()
+        except KeyboardInterrupt:
+            if backend.poll() is None:
+                backend.terminate()
+                backend.wait(timeout=5)
+            return 0
+    return launch_project(streamlit_port=args.port, backend_port=args.backend_port)
 
 
 if __name__ == "__main__":

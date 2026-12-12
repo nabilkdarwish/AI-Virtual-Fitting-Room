@@ -73,15 +73,24 @@ class CatalogRepository:
 
     def reload(self) -> None:
         items: list[dict[str, Any]] = []
-        for path in (self.hd_catalog_file, self.base_catalog_file):
+        hd_items: list[dict[str, Any]] = []
+        for path in (self.hd_catalog_file,):
             if not path.is_file():
                 continue
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
                 if isinstance(data, list):
-                    items.extend(data)
+                    hd_items.extend(data)
             except (OSError, json.JSONDecodeError):
                 continue
+
+        items.extend(hd_items)
+        try:
+            base_data = json.loads(self.base_catalog_file.read_text(encoding="utf-8"))
+            if isinstance(base_data, list):
+                items.extend(base_data)
+        except (OSError, json.JSONDecodeError):
+            pass
 
         # Deduplicate while keeping verified HD pieces first & filtering out innerwear/inappropriate items
         seen: set[str] = set()

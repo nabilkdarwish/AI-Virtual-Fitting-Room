@@ -19,16 +19,19 @@ from ui.components import (
     rgb_to_png_bytes,
 )
 from ui.state import ActiveGarment
+from services.backend_service import BackendClient
 
 
 def render_live_mirror_view(
     *,
     camera_service: CameraStreamService,
     tryon_service: TryOnService,
+    backend_client: BackendClient,
     active_garment: ActiveGarment,
     session_config: TryOnConfig,
     fast_live_seg: bool,
     camera_index: int,
+    session_id: str | None = None,
 ) -> None:
     """Mode 1: Non-blocking live webcam mirror with instant garment switching."""
     left_col, right_col = st.columns([0.92, 1.38], gap="large")
@@ -102,31 +105,66 @@ def render_live_mirror_view(
                         render_placeholder("Warming up camera", "Waiting for the first frame from your webcam...")
                         return
 
-                    out_rgb, pose_vis, res = tryon_service.process_live_frame(
-                        snap.frame_bgr,
-                        garment_key=active_garment.key,
-                        garment_source=active_garment.source,
-                        clothing_type=active_garment.clothing_type,
-                        config=live_cfg,
-                        fast_live_seg=fast_live_seg,
-                        show_pose=bool(st.session_state.live_show_pose),
-                    )
-                    st.image(out_rgb, width="stretch")
+                    garment_id = ""
+                    if active_garment.key.startswith("catalog:"):
+                        garment_id = active_garment.key.split(":", 2)[1]
 
-                    if st.session_state.live_show_pose and pose_vis is not None:
-                        pose_slot.image(pose_vis, caption="Live Body Tracking", width="stretch")
+                    backend_result = None
+                    if garment_id:
+                        backend_result = backend_client.process_live_frame(
+                            snap.frame_bgr,
+                            garment_id=garment_id,
+                            session_id=session_id,
+                            clothing_type=active_garment.clothing_type,
+                            warping_method=live_cfg.warping_method,
+                            blend_mode=live_cfg.blend_mode,
+                        )
 
-                    if res is not None:
-                        mode_tag = res.mode_used.replace("fast_warp_", "").upper()
+                    if backend_result is not None and "output_rgb" in backend_result:
+                        out_rgb = backend_result["output_rgb"]
+                        st.image(out_rgb, width="stretch", alt="Live virtual fitting mirror")
+                        mode_tag = str(backend_result.get("mode_used", "fast_warp")).replace(
+                            "fast_warp_", ""
+                        ).upper()
                         render_telemetry_strip(
                             active_garment.label,
-                            f"{res.fps:.1f} FPS · {res.timings_ms.get('total_ms', 0):.0f} ms · {mode_tag} · {res.alignment_status}",
+                            f"{float(backend_result.get('fps', 0.0)):.1f} FPS · "
+                            f"{backend_result.get('timings_ms', {}).get('total_ms', 0):.0f} ms · "
+                            f"{mode_tag} · {backend_result.get('alignment_status', 'UNKNOWN')}",
                         )
                     else:
-                        render_telemetry_strip(
-                            "Live Camera Preview",
-                            f"{snap.resolution[0]}x{snap.resolution[1]} · Click Try On on any piece below",
+                        out_rgb, pose_vis, res = tryon_service.process_live_frame(
+                            snap.frame_bgr,
+                            garment_key=active_garment.key,
+                            garment_source=active_garment.source,
+                            clothing_type=active_garment.clothing_type,
+                            config=live_cfg,
+                            fast_live_seg=fast_live_seg,
+                            show_pose=bool(st.session_state.live_show_pose),
                         )
+                        st.image(out_rgb, width="stretch", alt="Live virtual fitting mirror")
+
+                        if st.session_state.live_show_pose and pose_vis is not None:
+                            pose_slot.image(
+                                pose_vis,
+                                caption="Live Body Tracking",
+                                width="stretch",
+                            )
+
+                        if res is not None:
+                            mode_tag = res.mode_used.replace("fast_warp_", "").upper()
+                            render_telemetry_strip(
+                                active_garment.label,
+                                f"{res.fps:.1f} FPS · "
+                                f"{res.timings_ms.get('total_ms', 0):.0f} ms · "
+                                f"{mode_tag} · {res.alignment_status}",
+                            )
+                        else:
+                            render_telemetry_strip(
+                                "Live Camera Preview",
+                                f"{snap.resolution[0]}x{snap.resolution[1]} · "
+                                "Click Try On on any piece below",
+                            )
 
                 _live_mirror_stream()
             else:

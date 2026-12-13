@@ -331,20 +331,37 @@ class GarmentAligner:
             sh_center[1] + 0.82 * (hip_center[1] - sh_center[1]),
         )
 
-        # Refine shoulder/waist width & hem vertical reach gently using Metwally's clothing_mask
+        # Refine shoulder/chest width & collar/hem vertical reach cleanly from Metwally's clothing_mask
+        mask_w_sh = 0.0
         mask_w_mid = 0.0
+        mask_y_top: float | None = None
         mask_y_bottom: float | None = None
         if clothing_mask is not None and np.any(clothing_mask > 0):
+            sh_y_i = int(np.clip(round(sh_center[1]), 0, target_h - 1))
+            sh_band = clothing_mask[max(0, sh_y_i - 8) : min(target_h, sh_y_i + 9), :]
+            xs_sh = np.where(sh_band > 0)[1]
+            if len(xs_sh) >= 10:
+                cand_sh = float(xs_sh.max() - xs_sh.min())
+                if 0.90 * sw <= cand_sh <= 2.2 * sw:
+                    mask_w_sh = cand_sh
+
             mid_y = int(np.clip(round(0.5 * (sh_center[1] + hip_center[1])), 0, target_h - 1))
             band = clothing_mask[max(0, mid_y - 8) : min(target_h, mid_y + 9), :]
             xs_m = np.where(band > 0)[1]
             if len(xs_m) >= 10:
                 cand_w = float(xs_m.max() - xs_m.min())
-                if 0.85 * sw <= cand_w <= 2.1 * sw:
+                if 0.85 * sw <= cand_w <= 2.2 * sw:
                     mask_w_mid = cand_w
-            ys_m = np.where(clothing_mask > 0)[0]
+
+            ys_m, xs_all = np.where(clothing_mask > 0)
             if len(ys_m) >= 20:
-                mask_y_bottom = float(ys_m.max())
+                # Sample top neckline strictly inside central torso columns to ignore stray collar tips/hoods
+                central = np.abs(xs_all - sh_center[0]) <= 0.55 * sw
+                if np.count_nonzero(central) >= 20:
+                    mask_y_top = float(np.percentile(ys_m[central], 2))
+                else:
+                    mask_y_top = float(np.percentile(ys_m, 2))
+                mask_y_bottom = float(np.percentile(ys_m, 99))
 
         ctype = garment.clothing_type
         dst_pts = self._build_target_mesh(
@@ -357,7 +374,9 @@ class GarmentAligner:
             hw=hw,
             torso_h=torso_h,
             kp=kp,
+            mask_w_sh=mask_w_sh,
             mask_w_mid=mask_w_mid,
+            mask_y_top=mask_y_top,
             mask_y_bottom=mask_y_bottom,
         )
 
@@ -426,7 +445,9 @@ class GarmentAligner:
         hw: float,
         torso_h: float,
         kp: dict[str, tuple[float, float]],
-        mask_w_mid: float,
+        mask_w_sh: float = 0.0,
+        mask_w_mid: float = 0.0,
+        mask_y_top: float | None = None,
         mask_y_bottom: float | None = None,
     ) -> np.ndarray:
         """Build 12 ordered target points (4 rows x 3 cols: left, center, right) matching garment anchors."""
@@ -454,7 +475,7 @@ class GarmentAligner:
             ]
             origin = hip_center
         elif ctype == "Dresses":
-            w_sh = max(sw * cfg.top_shoulder_expand_ratio, mask_w_mid * 0.95)
+            w_sh = max(sw * cfg.top_shoulder_expand_ratio, mask_w_sh * 1.02, mask_w_mid * 0.95)
             w_waist = max(hw * cfg.top_waist_expand_ratio, mask_w_mid)
             w_hem = max(hw * cfg.dress_hem_expand_ratio, w_waist * 1.15)
             dress_len = torso_h * (1.0 + cfg.dress_hem_drop_ratio)
@@ -464,35 +485,52 @@ class GarmentAligner:
                 if cand_len > torso_h * 1.2:
                     dress_len = cand_len
             rows = [
-                (0.05 * torso_h, 0.5 * w_sh),
-                (0.32 * torso_h, 0.52 * w_sh),
-                (0.86 * torso_h, 0.5 * w_waist),
+                (-0.08 * sw, 0.5 * w_sh),
+                (0.28 * torso_h, 0.52 * w_sh),
+                (0.84 * torso_h, 0.5 * w_waist),
                 (dress_len, 0.5 * w_hem),
             ]
             origin = sh_center
         else:
             # Tops / Outerwear / Other:
-            # Garment anchor row 0 is at 14% below top collar, so anchoring it at +0.07*torso_h
-            # places the garment collar & shoulder slope directly on the person's shoulder line.
-            w_sh = max(sw * cfg.top_shoulder_expand_ratio, mask_w_mid * 1.00)
+            # MediaPipe shoulder landmarks sit at the glenoid ball joints (~0.24*sw BELOW collar rim).
+            # Garment row 0 is at 14% below top collar, so align the garment top (0%) right to the
+            # real neckline (`mask_y_top` or anatomical base of neck below chin/nose).
+            w_sh = max(sw * 1.48, mask_w_sh * 1.04, mask_w_mid * 1.00)
             w_chest = max(w_sh * 1.03, mask_w_mid * 1.06)
-            w_waist = max(hw * cfg.top_waist_expand_ratio, sw * 1.16, mask_w_mid * 0.98)
-            w_hem = max(w_waist * 1.02, hw * 1.22)
+            w_waist = max(hw * cfg.top_waist_expand_ratio, sw * 1.22, mask_w_mid * 1.02)
+            w_hem = max(w_waist * 1.02, hw * 1.26)
 
-            y_sh = 0.01 * torso_h
             y_hem = torso_h + cfg.top_hem_drop_ratio * sw
-            # Ensure hem cleanly covers Metwally's upper clothing_mask bottom on close-ups
             if mask_y_bottom is not None:
                 mask_reach = (mask_y_bottom - float(sh_center[1])) + 6.0
                 if torso_h * 0.85 <= mask_reach <= torso_h * 1.65:
                     y_hem = max(y_hem, mask_reach)
-            y_chest = y_sh + 0.30 * (y_hem - y_sh)
-            y_waist = y_sh + 0.68 * (y_hem - y_sh)
+
+            # Anchor collar top (garment y=0%) directly to base of neck / top of existing shirt collar
+            y_collar_top = -0.26 * sw
+            if mask_y_top is not None:
+                cand_top = (mask_y_top - float(sh_center[1])) - 2.0
+                # Guard: collar must sit above shoulder joint yet safely below chin/nose
+                if -0.42 * sw <= cand_top <= 0.05 * sw:
+                    y_collar_top = cand_top
+            if "nose" in kp:
+                nose_off = float(kp["nose"][1]) - float(sh_center[1])
+                # Never allow collar peak higher than chin (~45% down from nose to shoulder center)
+                chin_safe_top = nose_off + 0.50 * abs(nose_off)
+                y_collar_top = max(y_collar_top, chin_safe_top)
+
+            span = max(torso_h, y_hem - y_collar_top)
+            # Garment row 0 is at 14% of garment height, row 1 at 38%, row 2 at 70%, row 3 at 96%
+            y_sh = y_collar_top + 0.14 * span
+            y_chest = y_collar_top + 0.38 * span
+            y_waist = y_collar_top + 0.70 * span
+            y_hem_row = y_collar_top + 0.96 * span
             rows = [
                 (y_sh, 0.5 * w_sh),
                 (y_chest, 0.5 * w_chest),
                 (y_waist, 0.5 * w_waist),
-                (y_hem, 0.5 * w_hem),
+                (y_hem_row, 0.5 * w_hem),
             ]
             origin = sh_center
 

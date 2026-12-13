@@ -180,7 +180,7 @@ def run_interactive_demo(start_with_webcam: bool = True, self_test: bool = False
                 cv_res = fp_live.process_frame(raw_bgr)
                 ip_out = ip_pipe.process_cv_result(
                     cv_res,
-                    segmentation_method="mediapipe_binary",
+                    segmentation_method="mediapipe",
                     catalog_clothing_type=cur_garment.clothing_type,
                 )
                 src_label = "Webcam Live"

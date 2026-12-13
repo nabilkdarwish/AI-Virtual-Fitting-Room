@@ -21,6 +21,87 @@ except ImportError:
     from model_manager import ModelManager, clear_gpu_cache
 
 
+def _bleed_cloth_edges(rgb: np.ndarray, alpha_01: np.ndarray, radius: int = 4) -> np.ndarray:
+    """Extend pure interior garment colors outward over anti-aliased borders (tight ROI, <2 ms)."""
+    valid = alpha_01 >= 0.85
+    if not np.any(valid) or np.all(valid):
+        return rgb
+    out = rgb.copy()
+    h, w = alpha_01.shape[:2]
+    ys, xs = np.where(alpha_01 > 0.02)
+    if len(ys) == 0:
+        return out
+    pad = radius + 2
+    y0, y1 = max(0, int(ys.min()) - pad), min(h, int(ys.max()) + pad + 1)
+    x0, x1 = max(0, int(xs.min()) - pad), min(w, int(xs.max()) + pad + 1)
+
+    roi_rgb = out[y0:y1, x0:x1].copy()
+    mask_u8 = valid[y0:y1, x0:x1].astype(np.uint8)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    for _ in range(max(1, radius)):
+        dil_m = cv2.dilate(mask_u8, kernel, iterations=1)
+        ring = (dil_m > 0) & (mask_u8 == 0)
+        if not np.any(ring):
+            break
+        weighted = roi_rgb.astype(np.float32) * mask_u8[:, :, None]
+        sum_rgb = cv2.boxFilter(weighted, ddepth=cv2.CV_32F, ksize=(3, 3), normalize=False)
+        cnt = cv2.boxFilter(mask_u8.astype(np.float32), ddepth=cv2.CV_32F, ksize=(3, 3), normalize=False)
+        filled = np.clip(sum_rgb / np.maximum(cnt, 1.0)[:, :, None], 0.0, 255.0).astype(np.uint8)
+        roi_rgb[ring] = filled[ring]
+        mask_u8 = dil_m
+    out[y0:y1, x0:x1] = roi_rgb
+    return out
+
+
+def _harmonize_room_lighting(
+    cloth_rgb: np.ndarray,
+    person_rgb: np.ndarray,
+    cloth_alpha: np.ndarray,
+    person_mask: np.ndarray | None,
+    preserve_mask: np.ndarray | None,
+) -> np.ndarray:
+    """Subtly adapt studio garment brightness & color temperature to the user's real room lighting."""
+    cloth_bool = cloth_alpha >= 0.5
+    if np.count_nonzero(cloth_bool) < 100:
+        return cloth_rgb
+
+    # Estimate ambient room illumination from face/person skin & surroundings (avoiding black/white extremes)
+    ref_mask = np.zeros(person_rgb.shape[:2], dtype=bool)
+    if preserve_mask is not None and np.count_nonzero(preserve_mask >= 128) >= 100:
+        ref_mask = preserve_mask >= 128
+    elif person_mask is not None and np.count_nonzero(person_mask >= 128) >= 100:
+        ref_mask = person_mask >= 128
+    else:
+        return cloth_rgb
+
+    p_lab = cv2.cvtColor(person_rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
+    c_lab = cv2.cvtColor(cloth_rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
+
+    # Gentle exposure adaptation: shift bright studio cloth toward indoor lighting without crushing blacks
+    room_l = float(np.median(p_lab[:, :, 0][ref_mask]))
+    # Studio reference median skin/torso L is ~155; scale garment gently by room exposure ratio
+    exp_ratio = float(np.clip(room_l / 155.0, 0.78, 1.12))
+    c_lab[:, :, 0] = np.clip(c_lab[:, :, 0] * (0.55 + 0.45 * exp_ratio), 0.0, 255.0)
+
+    # Subtle ambient color cast transfer (a/b channels, 18% strength so cloth hue stays true)
+    room_a = float(np.median(p_lab[:, :, 1][ref_mask])) - 128.0
+    room_b = float(np.median(p_lab[:, :, 2][ref_mask])) - 128.0
+    c_lab[:, :, 1] = np.clip(c_lab[:, :, 1] + np.clip(room_a * 0.12, -5.0, 5.0), 0.0, 255.0)
+    c_lab[:, :, 2] = np.clip(c_lab[:, :, 2] + np.clip(room_b * 0.14, -6.0, 6.0), 0.0, 255.0)
+
+    # Subtle 3D cylindrical torso roll-off (soft shading on left/right edges of torso for 3D depth)
+    ys_c, xs_c = np.where(cloth_bool)
+    x_min, x_max = float(xs_c.min()), float(xs_c.max())
+    half_w = max(12.0, 0.5 * (x_max - x_min))
+    cx = 0.5 * (x_min + x_max)
+    xs_grid = np.arange(cloth_rgb.shape[1], dtype=np.float32)[None, :]
+    norm_x = np.clip((xs_grid - cx) / half_w, -1.0, 1.0)
+    cyl_shade = 0.88 + 0.12 * np.sqrt(np.maximum(0.0, 1.0 - 0.65 * norm_x * norm_x))
+    c_lab[:, :, 0] = np.clip(c_lab[:, :, 0] * cyl_shade, 0.0, 255.0)
+
+    return cv2.cvtColor(c_lab.astype(np.uint8), cv2.COLOR_LAB2RGB)
+
+
 def _normalize_mask_01(mask: np.ndarray | None, h: int, w: int) -> np.ndarray:
     """Convert any 2D/3D uint8 or float mask into float32 (h, w) in [0.0, 1.0]."""
     if mask is None:
@@ -165,17 +246,30 @@ class TryOnRefinerVTONModel(BaseVTONModel):
             1.0,
         ).astype(np.float32)
 
-        # High-Resolution Color-Fidelity Fusion in CIE LAB space:
-        # Transfers learned neural folds & room lighting into the sharp aligned garment
-        # without washing out logos, patterns, or true garment hue.
+        # High-Resolution Color-Fidelity Fusion in CIE LAB space (Zero White-Halo Pipeline):
+        # 1. Start from straight garment RGB + outward edge color bleed so feathered borders never pull white.
+        # 2. Harmonize ambient room exposure/warmth & 3D cylindrical torso shading.
+        # 3. Transfer learned neural fold luminance from `rendered_u8` while keeping true cloth hue.
         wa_full = _normalize_mask_01(request.aligned_garment_alpha, h, w)
-        wp_rgb = request.aligned_garment_rgb
-        if wp_rgb.shape[:2] != (h, w):
-            wp_rgb = cv2.resize(wp_rgb, (w, h), interpolation=cv2.INTER_LINEAR)
+        if request.aligned_garment_rgba is not None and request.aligned_garment_rgba.shape[2] == 4:
+            wp_src = request.aligned_garment_rgba[:, :, :3]
+        else:
+            wp_src = request.aligned_garment_rgb
+        if wp_src.shape[:2] != (h, w):
+            wp_src = cv2.resize(wp_src, (w, h), interpolation=cv2.INTER_LINEAR)
 
-        wp_lab = cv2.cvtColor(wp_rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
+        wp_clean = _bleed_cloth_edges(wp_src, wa_full, radius=4)
+        wp_lit = _harmonize_room_lighting(
+            wp_clean,
+            request.person_image,
+            wa_full,
+            person_mask=request.person_mask,
+            preserve_mask=request.preserve_mask,
+        )
+
+        wp_lab = cv2.cvtColor(wp_lit, cv2.COLOR_RGB2LAB).astype(np.float32)
         rd_lab = cv2.cvtColor(rendered_u8, cv2.COLOR_RGB2LAB).astype(np.float32)
-        l_ratio = np.clip((rd_lab[:, :, 0] + 18.0) / (wp_lab[:, :, 0] + 18.0), 0.78, 1.18)
+        l_ratio = np.clip((rd_lab[:, :, 0] + 20.0) / (wp_lab[:, :, 0] + 20.0), 0.80, 1.16)
         l_ratio = cv2.GaussianBlur(l_ratio, (9, 9), 0)
 
         w_shade = float(np.clip(self.config.shading_blend_weight, 0.0, 1.0))
@@ -187,18 +281,14 @@ class TryOnRefinerVTONModel(BaseVTONModel):
         )
         shaded_warped = cv2.cvtColor(shaded_lab.astype(np.uint8), cv2.COLOR_LAB2RGB).astype(np.float32)
 
-        # Combine sharp core garment texture with soft neural boundary/collar synthesis
-        core_u8 = cv2.erode(
-            (wa_full >= 0.5).astype(np.uint8) * 255,
-            cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)),
-        )
-        core_f = cv2.GaussianBlur(core_u8.astype(np.float32) / 255.0, (9, 9), 0)
+        # Keep sharp true-color cloth right up to the border (do NOT multiply by wa_full here —
+        # otherwise semi-transparent borders mix studio-white rendered_f and create a white halo!)
         fidelity_mask = np.clip(
-            np.maximum(comp_mask_full, self.config.core_texture_fidelity * core_f),
+            np.maximum(comp_mask_full, self.config.core_texture_fidelity),
             0.0,
             1.0,
         )
-        cm3 = (fidelity_mask * wa_full)[:, :, None]
+        cm3 = fidelity_mask[:, :, None]
         synth_full = cm3 * shaded_warped + (1.0 - cm3) * rendered_f
 
         # Strict edit zone: stay anchored to person silhouette & unconditionally protect skin/face/hands
@@ -211,20 +301,24 @@ class TryOnRefinerVTONModel(BaseVTONModel):
             pe_u8 = (pe_f >= 0.5).astype(np.uint8) * 255
             overlap_ratio = float(np.sum(wa_full * (pe_u8 > 0).astype(np.float32))) / raw_wa_area
             if overlap_ratio >= 0.45:
-                k_exp = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))
+                k_exp = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
                 pe_exp = cv2.GaussianBlur(
-                    cv2.dilate(pe_u8, k_exp).astype(np.float32) / 255.0, (9, 9), 0
+                    cv2.dilate(pe_u8, k_exp).astype(np.float32) / 255.0, (7, 7), 0
                 )
                 edit_zone = edit_zone * pe_exp
 
         if float(pr_f.max()) > 0.05:
             pr_u8 = (pr_f >= 0.5).astype(np.uint8) * 255
-            k_pr = max(3, int(self.config.preserve_mask_dilate_px) | 1)
+            k_pr = max(3, min(3, int(self.config.preserve_mask_dilate_px)) | 1)
             pr_u8 = cv2.dilate(pr_u8, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_pr, k_pr)))
-            pr_soft = cv2.GaussianBlur(pr_u8.astype(np.float32) / 255.0, (7, 7), 1.5)
+            pr_soft = cv2.GaussianBlur(pr_u8.astype(np.float32) / 255.0, (5, 5), 1.0)
             edit_zone = edit_zone * (1.0 - pr_soft)
 
-        effective_alpha = np.clip(cv2.GaussianBlur(edit_zone, (5, 5), 1.2), 0.0, 1.0).astype(np.float32)
+        # Feather gently without ever expanding beyond the true garment alpha footprint (zero halo!)
+        effective_alpha = np.minimum(
+            np.clip(cv2.GaussianBlur(edit_zone, (3, 3), 0.8), 0.0, 1.0),
+            wa_full,
+        ).astype(np.float32)
         a3 = effective_alpha[:, :, None]
         tryon_rgb = np.clip(
             request.person_image.astype(np.float32) * (1.0 - a3) + synth_full * a3,

@@ -18,6 +18,7 @@ class TryOnInferenceRequest:
     clothing_mask: np.ndarray  # uint8 (H, W) 0/255 active agnostic target region
     aligned_garment_rgb: np.ndarray  # uint8 (H, W, 3) RGB aligned & warped garment from Nabil
     aligned_garment_alpha: np.ndarray  # float32 (H, W) in [0.0, 1.0] (or uint8 0..255)
+    aligned_garment_rgba: np.ndarray | None = None  # Straight RGBA (eliminates white border halos)
     preserve_mask: np.ndarray | None = None  # uint8 (H, W) 0/255 face, hair, neck, hands, shoes
     person_mask: np.ndarray | None = None  # uint8 (H, W) 0/255 foreground person silhouette
     garment_rgb: np.ndarray | None = None  # Optional flat isolated garment RGB (for diffusion VTON)
@@ -59,6 +60,7 @@ class TryOnInferenceRequest:
             clothing_mask=cloth_mask,
             aligned_garment_rgb=aligned_rgb,
             aligned_garment_alpha=aligned_alpha,
+            aligned_garment_rgba=ai_inputs.get("aligned_garment_rgba"),
             preserve_mask=ai_inputs.get("preserve_mask"),
             person_mask=ai_inputs.get("person_mask"),
             garment_rgb=ai_inputs.get("garment_rgb"),

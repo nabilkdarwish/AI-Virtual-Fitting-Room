@@ -323,8 +323,8 @@ def parse_body_parts(
             (shoulder_mid[0], max(0.0, shoulder_mid[1] - 0.55 * shoulder_width)),
         )
         head_cx = float(nose[0])
-        head_half_w = max(14.0, 0.42 * shoulder_width)
-        neck_y = int(round(shoulder_mid[1] + 0.04 * shoulder_width))
+        head_half_w = max(14.0, 0.40 * shoulder_width)
+        neck_y = int(round(shoulder_mid[1] - 0.02 * shoulder_width))
         x1 = max(0, int(round(head_cx - head_half_w)))
         x2 = min(w, int(round(head_cx + head_half_w)))
         head_mask[: max(0, min(h, neck_y)), x1:x2] = 255

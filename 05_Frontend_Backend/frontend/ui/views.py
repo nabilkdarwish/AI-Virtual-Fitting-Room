@@ -93,7 +93,7 @@ def render_live_mirror_view(
                     else session_config
                 )
 
-                @st.fragment(run_every=0.18)
+                @st.fragment(run_every=0.25)
                 def _live_mirror_stream() -> None:
                     snap = camera_service.read_latest()
                     if not snap.is_running:
@@ -131,6 +131,17 @@ def render_live_mirror_view(
                             f"{float(backend_result.get('fps', 0.0)):.1f} FPS · "
                             f"{backend_result.get('timings_ms', {}).get('total_ms', 0):.0f} ms · "
                             f"{mode_tag} · {backend_result.get('alignment_status', 'UNKNOWN')}",
+                        )
+                    elif garment_id:
+                        preview_rgb = snap.frame_bgr[:, :, ::-1][:, ::-1, :]
+                        st.image(
+                            preview_rgb,
+                            width="stretch",
+                            alt="Live camera preview while fitting is processing",
+                        )
+                        render_telemetry_strip(
+                            active_garment.label,
+                            "Waiting for backend fitting result",
                         )
                     else:
                         out_rgb, pose_vis, res = tryon_service.process_live_frame(

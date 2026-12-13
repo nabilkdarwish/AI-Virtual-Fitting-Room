@@ -114,7 +114,7 @@ class BackendClient:
                     "warping_method": warping_method,
                     "blend_mode": blend_mode,
                 },
-                timeout=self.timeout,
+                timeout=8.0,
             )
             response.raise_for_status()
             result = response.json()

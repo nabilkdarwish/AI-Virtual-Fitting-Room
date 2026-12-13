@@ -54,6 +54,12 @@ def encode_png(image: np.ndarray) -> str:
         return base64.b64encode(output.getvalue()).decode("ascii")
 
 
+def encode_jpeg(image: np.ndarray, quality: int = 82) -> str:
+    with io.BytesIO() as output:
+        Image.fromarray(image).save(output, format="JPEG", quality=quality, optimize=True)
+        return base64.b64encode(output.getvalue()).decode("ascii")
+
+
 def create_router(
     sessions: SessionManager,
     websocket_manager: WebSocketManager,
@@ -62,6 +68,7 @@ def create_router(
     catalog = CatalogRepository(project_root=PROJECT_ROOT)
     voice = VoiceController()
     tryon_engine = None
+    live_processing_lock = threading.Lock()
     tryon_dir = PROJECT_ROOT / "04_Virtual_TryOn"
     if str(tryon_dir) not in sys.path:
         sys.path.insert(0, str(tryon_dir))
@@ -253,19 +260,28 @@ def create_router(
         if not isinstance(person_value, str) or not person_value:
             raise HTTPException(status_code=400, detail="person_image is required")
 
+        if not live_processing_lock.acquire(blocking=False):
+            raise HTTPException(
+                status_code=429,
+                detail="A live frame is already being processed",
+            )
+
         selected_id = garment_id
         if session_id:
             session = sessions.get(session_id)
             if session and session.get("selected_garment_id"):
                 selected_id = str(session["selected_garment_id"])
         if not selected_id:
+            live_processing_lock.release()
             raise HTTPException(status_code=400, detail="garment_id is required")
 
         item = catalog.get_by_id(selected_id)
         if item is None:
+            live_processing_lock.release()
             raise HTTPException(status_code=404, detail="Garment not found")
         garment_source = catalog.resolve_image_path(item)
         if garment_source is None:
+            live_processing_lock.release()
             raise HTTPException(status_code=404, detail="Garment image not found")
 
         try:
@@ -298,6 +314,8 @@ def create_router(
             )
         except (ValueError, TypeError, OSError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        finally:
+            live_processing_lock.release()
 
         return {
             "success": result.success,
@@ -306,7 +324,7 @@ def create_router(
             "fps": result.fps,
             "timings_ms": result.timings_ms,
             "alignment_status": result.alignment_status,
-            "output_image": encode_png(result.final_frame),
+            "output_image": encode_jpeg(result.final_frame, quality=82),
         }
 
     @router.patch("/api/display")

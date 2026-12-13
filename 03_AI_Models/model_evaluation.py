@@ -169,6 +169,7 @@ def _find_demo_person_image() -> np.ndarray:
         PROJECT_ROOT / "Dataset" / "Samples" / "male_sample_1.png",
         PROJECT_ROOT.parent / "02_Image_Processing" / "experiments" / "custom_results" / "male_sample_1_comparison.png",
         PROJECT_ROOT.parent.parent / "02_Image_Processing" / "experiments" / "custom_results" / "male_sample_1_comparison.png",
+        EXPERIMENTS_DIR / "vton_visual_showcase.png",
     ]
     for p in candidates:
         if not p.is_file():
@@ -178,6 +179,8 @@ def _find_demo_person_image() -> np.ndarray:
             continue
         if p.name.endswith("_comparison.png") and bgr.shape[1] >= 1024 and bgr.shape[0] >= 550:
             return np.ascontiguousarray(bgr[38 : 38 + 512, 0:512])
+        if p.name == "vton_visual_showcase.png" and bgr.shape[1] >= 1024 and bgr.shape[0] >= 556:
+            return np.ascontiguousarray(bgr[44 : 44 + 512, 0:512])
         return bgr
 
     # Deterministic synthetic fallback if no sample file exists
@@ -377,5 +380,19 @@ def run_full_evaluation(
 
 
 if __name__ == "__main__":
+    import os
+
     result = run_full_evaluation()
     print(json.dumps(result, indent=2))
+    # When clicked via IDE Run button on a desktop session, open visual showcase directly
+    if "--no-show" not in sys.argv and (os.environ.get("DISPLAY") or sys.platform == "win32"):
+        showcase_path = EXPERIMENTS_DIR / "vton_visual_showcase.png"
+        if showcase_path.is_file():
+            img = cv2.imread(str(showcase_path))
+            if img is not None:
+                h, w = img.shape[:2]
+                scale = min(1.0, 1480.0 / max(1, w), 860.0 / max(1, h))
+                view = cv2.resize(img, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+                cv2.imshow("03_AI_Models - Visual Showcase (Press any key to close)", view)
+                cv2.waitKey(0)
+                cv2.destroyAllWindows()

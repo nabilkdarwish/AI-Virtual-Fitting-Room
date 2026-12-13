@@ -2,18 +2,19 @@
 
 from __future__ import annotations
 
+import binascii
 import os
 import base64
 from typing import Any
 
 import requests
 import numpy as np
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 import io
 
 
 class BackendClient:
-    def __init__(self, base_url: str | None = None, timeout: float = 1.5) -> None:
+    def __init__(self, base_url: str | None = None, timeout: float = 2.0) -> None:
         self.base_url = (
             base_url or os.getenv("BACKEND_URL", "http://127.0.0.1:8000")
         ).rstrip("/")
@@ -98,6 +99,12 @@ class BackendClient:
         clothing_type: str,
         warping_method: str = "tps",
         blend_mode: str = "feathered",
+        segmentation_method: str = "mediapipe",
+        fit_scale_multiplier: float = 1.0,
+        vertical_offset_ratio: float = 0.0,
+        enable_lighting_match: bool = True,
+        enable_body_shading: bool = True,
+        mirror_flip: bool = True,
     ) -> dict[str, Any] | None:
         frame_rgb = frame_bgr[:, :, ::-1]
         with io.BytesIO() as buffer:
@@ -113,16 +120,25 @@ class BackendClient:
                     "clothing_type": clothing_type,
                     "warping_method": warping_method,
                     "blend_mode": blend_mode,
+                    "segmentation_method": segmentation_method,
+                    "fit_scale_multiplier": fit_scale_multiplier,
+                    "vertical_offset_ratio": vertical_offset_ratio,
+                    "enable_lighting_match": enable_lighting_match,
+                    "enable_body_shading": enable_body_shading,
+                    "mirror_flip": mirror_flip,
                 },
-                timeout=self.timeout,
+                timeout=max(self.timeout, 2.5),
             )
             response.raise_for_status()
             result = response.json()
             output = result.get("output_image")
             if isinstance(output, str):
-                raw = base64.b64decode(output)
-                with Image.open(io.BytesIO(raw)) as image:
-                    result["output_rgb"] = np.asarray(image.convert("RGB"), dtype=np.uint8)
+                try:
+                    raw = base64.b64decode(output, validate=True)
+                    with Image.open(io.BytesIO(raw)) as image:
+                        result["output_rgb"] = np.asarray(image.convert("RGB"), dtype=np.uint8)
+                except (binascii.Error, UnidentifiedImageError, OSError, ValueError):
+                    return None
             return result
         except requests.RequestException:
             return None

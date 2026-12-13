@@ -32,7 +32,10 @@ def decode_uploaded_image(
         digest = hashlib.sha256(raw_bytes).hexdigest()[:16]
         with Image.open(io.BytesIO(raw_bytes)) as raw_pil:
             pil_img = ImageOps.exif_transpose(raw_pil)
-            mode = "RGBA" if (keep_alpha and "A" in pil_img.getbands()) else "RGB"
+            has_alpha = "A" in pil_img.getbands() or (
+                pil_img.mode == "P" and "transparency" in pil_img.info
+            )
+            mode = "RGBA" if (keep_alpha and has_alpha) else "RGB"
             arr = np.array(pil_img.convert(mode), dtype=np.uint8)
         return arr, digest, None
     except (UnidentifiedImageError, OSError, ValueError) as exc:
@@ -45,9 +48,13 @@ def rgb_to_png_bytes(rgb: np.ndarray) -> bytes:
     return buf.getvalue()
 
 
-def array_to_data_uri(arr: np.ndarray) -> str:
+def array_to_data_uri(arr: np.ndarray, max_dim: int = 256) -> str:
+    img = Image.fromarray(arr)
+    if max(img.size) > max_dim:
+        resampling = getattr(Image, "Resampling", Image).LANCZOS
+        img.thumbnail((max_dim, max_dim), resampling)
     buf = io.BytesIO()
-    Image.fromarray(arr).save(buf, format="PNG")
+    img.save(buf, format="PNG")
     b64 = base64.b64encode(buf.getvalue()).decode("ascii")
     return f"data:image/png;base64,{b64}"
 

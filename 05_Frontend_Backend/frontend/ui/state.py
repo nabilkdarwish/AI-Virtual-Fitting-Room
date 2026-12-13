@@ -27,8 +27,10 @@ def init_session_state() -> None:
     """Guarantee all session keys exist with deterministic defaults."""
     defaults: dict[str, Any] = {
         "studio_mode": "Live Mirror",
+        "display_mode": "split",
         "selected_product_id": "",
         "confirmed_product_id": "",
+        "last_synced_session": None,
         "catalog_page": 0,
         "filter_signature": (),
         "live_mirror_running": False,
@@ -44,6 +46,13 @@ def init_session_state() -> None:
             st.session_state[k] = v
 
 
+def invalidate_tryon_caches() -> None:
+    st.session_state.cached_tryon_key = None
+    st.session_state.cached_tryon_result = None
+    st.session_state.cached_compare_key = None
+    st.session_state.cached_compare_result = None
+
+
 def select_catalog_item(product_id: str) -> None:
     st.session_state.selected_product_id = str(product_id)
     st.session_state.confirmed_product_id = str(product_id)
@@ -52,7 +61,4 @@ def select_catalog_item(product_id: str) -> None:
 def clear_catalog_selection() -> None:
     st.session_state.selected_product_id = ""
     st.session_state.confirmed_product_id = ""
-    st.session_state.cached_tryon_key = None
-    st.session_state.cached_tryon_result = None
-    st.session_state.cached_compare_key = None
-    st.session_state.cached_compare_result = None
+    invalidate_tryon_caches()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,7 @@ class TryOnService:
     def __init__(self, project_root: Path = PROJECT_ROOT) -> None:
         self.project_root = project_root.resolve()
         self.engine = TryOnEngine(config=TryOnConfig())
+        self._lock = threading.RLock()
         self._prepared_key: str = ""
         self._prepared_garment: LoadedGarment | None = None
 
@@ -43,7 +45,8 @@ class TryOnService:
         return bool(self.engine.neural_refiner.available)
 
     def reload_neural_weights(self) -> bool:
-        return bool(self.engine.neural_refiner.reload())
+        with self._lock:
+            return bool(self.engine.neural_refiner.reload())
 
     def reset_session(self) -> None:
         self.engine.reset_session()
@@ -60,16 +63,17 @@ class TryOnService:
     ) -> LoadedGarment:
         """Cache the cutout + anchors of the active garment so live frames run at maximum FPS."""
         full_key = f"{garment_key}|{clothing_type}|{config.bg_removal_method}"
-        if self._prepared_garment is not None and self._prepared_key == full_key:
-            return self._prepared_garment
-        loaded = self.engine.garment_loader.load(
-            garment_source,
-            clothing_type=clothing_type,
-            config=config,
-        )
-        self._prepared_key = full_key
-        self._prepared_garment = loaded
-        return loaded
+        with self._lock:
+            if self._prepared_garment is not None and self._prepared_key == full_key:
+                return self._prepared_garment
+            loaded = self.engine.garment_loader.load(
+                garment_source,
+                clothing_type=clothing_type,
+                config=config,
+            )
+            self._prepared_key = full_key
+            self._prepared_garment = loaded
+            return loaded
 
     def process_live_frame(
         self,

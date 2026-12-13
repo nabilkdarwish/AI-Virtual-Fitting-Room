@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import streamlit as st
 
+_FRONTEND_DIR = Path(__file__).resolve().parents[1]
+_TRYON_DIR = _FRONTEND_DIR.parents[1] / "04_Virtual_TryOn"
+for _p in (str(_FRONTEND_DIR), str(_TRYON_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
 from services.camera_service import CameraStreamService
-from services.tryon_service import TryOnService
+from services.tryon_service import ComparisonBundle, TryOnService
 from tryon_config import TryOnConfig
 from tryon_engine import TryOnResult
 from ui.components import (
@@ -69,13 +76,12 @@ def render_live_mirror_view(
             if st.session_state.live_camera_error:
                 st.error(st.session_state.live_camera_error)
 
-            pose_slot = st.empty()
             if not is_active:
                 render_placeholder(
                     "Camera ready",
                     "Click Start Mirror to open your laptop camera immediately. You can browse and switch garments below live without stopping the camera.",
                 )
-            elif not st.session_state.live_show_pose:
+            else:
                 render_placeholder(
                     "Mirror streaming",
                     "Stand or sit roughly 1 to 1.5 meters from the webcam. Click any garment in the Collection below to switch pieces live.",
@@ -98,8 +104,9 @@ def render_live_mirror_view(
                     snap = camera_service.read_latest()
                     if not snap.is_running:
                         if snap.last_error:
-                            st.error(snap.last_error)
+                            st.session_state.live_camera_error = snap.last_error
                         st.session_state.live_mirror_running = False
+                        st.rerun()
                         return
                     if snap.frame_bgr is None:
                         render_placeholder("Warming up camera", "Waiting for the first frame from your webcam...")
@@ -110,7 +117,8 @@ def render_live_mirror_view(
                         garment_id = active_garment.key.split(":", 2)[1]
 
                     backend_result = None
-                    if garment_id:
+                    # Backend /api/tryon/live does not return pose_overlay, so use local service when Show Pose is on.
+                    if garment_id and not st.session_state.live_show_pose:
                         backend_result = backend_client.process_live_frame(
                             snap.frame_bgr,
                             garment_id=garment_id,
@@ -118,6 +126,14 @@ def render_live_mirror_view(
                             clothing_type=active_garment.clothing_type,
                             warping_method=live_cfg.warping_method,
                             blend_mode=live_cfg.blend_mode,
+                            segmentation_method=(
+                                "mediapipe" if fast_live_seg else "mediapipe_multiclass"
+                            ),
+                            fit_scale_multiplier=live_cfg.fit_scale_multiplier,
+                            vertical_offset_ratio=live_cfg.vertical_offset_ratio,
+                            enable_lighting_match=live_cfg.enable_lighting_match,
+                            enable_body_shading=live_cfg.enable_body_shading,
+                            mirror_flip=True,
                         )
 
                     if backend_result is not None and "output_rgb" in backend_result:
@@ -133,23 +149,30 @@ def render_live_mirror_view(
                             f"{mode_tag} · {backend_result.get('alignment_status', 'UNKNOWN')}",
                         )
                     else:
-                        out_rgb, pose_vis, res = tryon_service.process_live_frame(
-                            snap.frame_bgr,
-                            garment_key=active_garment.key,
-                            garment_source=active_garment.source,
-                            clothing_type=active_garment.clothing_type,
-                            config=live_cfg,
-                            fast_live_seg=fast_live_seg,
-                            show_pose=bool(st.session_state.live_show_pose),
-                        )
-                        st.image(out_rgb, width="stretch", alt="Live virtual fitting mirror")
+                        try:
+                            out_rgb, pose_vis, res = tryon_service.process_live_frame(
+                                snap.frame_bgr,
+                                garment_key=active_garment.key,
+                                garment_source=active_garment.source,
+                                clothing_type=active_garment.clothing_type,
+                                config=live_cfg,
+                                fast_live_seg=fast_live_seg,
+                                show_pose=bool(st.session_state.live_show_pose),
+                            )
+                        except Exception as exc:
+                            st.error(f"Live try-on error: {exc}")
+                            return
 
                         if st.session_state.live_show_pose and pose_vis is not None:
-                            pose_slot.image(
+                            m_col, p_col = st.columns(2, gap="small")
+                            m_col.image(out_rgb, width="stretch", alt="Live virtual fitting mirror")
+                            p_col.image(
                                 pose_vis,
                                 caption="Live Body Tracking",
                                 width="stretch",
                             )
+                        else:
+                            st.image(out_rgb, width="stretch", alt="Live virtual fitting mirror")
 
                         if res is not None:
                             mode_tag = res.mode_used.replace("fast_warp_", "").upper()
@@ -231,11 +254,14 @@ def render_studio_photo_view(
             st.markdown('<h2 class="section-heading">Fitting Preview</h2>', unsafe_allow_html=True)
 
             if person_rgb is not None and active_garment.source is not None:
+                if session_config.engine_mode == "neural" and not tryon_service.neural_available:
+                    st.info("Neural checkpoint is not loaded yet; falling back to Geometric Warp.")
                 run_key = (
                     person_hash,
                     active_garment.key,
                     json.dumps(session_config.to_dict(), sort_keys=True),
                     show_pipeline_stages,
+                    tryon_service.neural_available,
                 )
                 if (
                     st.session_state.cached_tryon_key == run_key
@@ -243,14 +269,18 @@ def render_studio_photo_view(
                 ):
                     result = st.session_state.cached_tryon_result
                 else:
-                    with st.spinner("Fitting garment..."):
-                        result = tryon_service.process_photo(
-                            person_rgb,
-                            garment_source=active_garment.source,
-                            clothing_type=active_garment.clothing_type,
-                            config=session_config,
-                            return_intermediates=show_pipeline_stages,
-                        )
+                    try:
+                        with st.spinner("Fitting garment..."):
+                            result = tryon_service.process_photo(
+                                person_rgb,
+                                garment_source=active_garment.source,
+                                clothing_type=active_garment.clothing_type,
+                                config=session_config,
+                                return_intermediates=show_pipeline_stages,
+                            )
+                    except Exception as exc:
+                        st.error(f"Fitting error: {exc}")
+                        return
                     st.session_state.cached_tryon_key = run_key
                     st.session_state.cached_tryon_result = result
 
@@ -321,20 +351,29 @@ def render_compare_modes_view(
             st.error(cmp_err)
 
         if cmp_rgb is not None and active_garment.source is not None:
-            cmp_key = (cmp_hash, active_garment.key, json.dumps(session_config.to_dict(), sort_keys=True))
+            cmp_key = (
+                cmp_hash,
+                active_garment.key,
+                json.dumps(session_config.to_dict(), sort_keys=True),
+                tryon_service.neural_available,
+            )
             if (
                 st.session_state.cached_compare_key == cmp_key
-                and st.session_state.cached_compare_result is not None
+                and isinstance(st.session_state.cached_compare_result, ComparisonBundle)
             ):
                 bundle = st.session_state.cached_compare_result
             else:
-                with st.spinner("Running side-by-side comparison..."):
-                    bundle = tryon_service.compare_modes(
-                        cmp_rgb,
-                        garment_source=active_garment.source,
-                        clothing_type=active_garment.clothing_type,
-                        base_config=session_config,
-                    )
+                try:
+                    with st.spinner("Running side-by-side comparison..."):
+                        bundle = tryon_service.compare_modes(
+                            cmp_rgb,
+                            garment_source=active_garment.source,
+                            clothing_type=active_garment.clothing_type,
+                            base_config=session_config,
+                        )
+                except Exception as exc:
+                    st.error(f"Comparison error: {exc}")
+                    return
                 st.session_state.cached_compare_key = cmp_key
                 st.session_state.cached_compare_result = bundle
 

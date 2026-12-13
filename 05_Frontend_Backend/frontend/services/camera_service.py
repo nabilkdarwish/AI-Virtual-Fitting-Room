@@ -137,7 +137,12 @@ class CameraStreamService:
             self._last_consumer_ts = time.monotonic()
             if self.is_running and self._active_index == camera_index:
                 return True, None
-            self.stop()
+        # Release any existing camera thread outside _lock so stop() cannot deadlock with _capture_loop.
+        self.stop()
+        with self._lock:
+            self._last_consumer_ts = time.monotonic()
+            if self.is_running and self._active_index == camera_index:
+                return True, None
 
             mgr, opened_idx, err = self._open_via_cv_module(camera_index)
             if mgr is None:

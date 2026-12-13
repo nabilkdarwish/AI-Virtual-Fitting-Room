@@ -38,6 +38,7 @@ node_modules/
 .npm
 05_Frontend_Backend/frontend/dist/
 05_Frontend_Backend/frontend/.vite/
+05_Frontend_Backend/snapshots/
 
 # Large Model Weights and Checkpoints (Tracked via HF / S3 / Download scripts)
 Models/pretrained/*

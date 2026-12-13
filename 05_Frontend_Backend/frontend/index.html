@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Atelier — Virtual Fitting Studio</title>
+    <link rel="stylesheet" href="/src/styles/app.css" />
+  </head>
+  <body>
+    <div id="appShell" class="shell">
+      <!-- Top Editorial Bar -->
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark">ATELIER</span>
+          <span class="brand-divider"></span>
+          <span class="brand-sub">Virtual Fitting Studio</span>
+        </div>
+
+        <div class="topbar-actions">
+          <div id="statusBadge" class="status-pill status-idle">
+            <span class="status-dot"></span>
+            <span id="statusText">Standby</span>
+          </div>
+
+          <button id="btnVoice" class="btn btn-ghost" title="Speak commands in English or Arabic">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+              <line x1="12" y1="19" x2="12" y2="23"/>
+              <line x1="8" y1="23" x2="16" y2="23"/>
+            </svg>
+            <span id="btnVoiceLabel">Voice</span>
+          </button>
+
+          <button id="btnTelemetry" class="btn btn-ghost" title="Toggle real-time pipeline metrics">
+            Metrics
+          </button>
+
+          <button id="btnFullscreen" class="btn btn-ghost" title="Expand mirror to full laptop screen">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <polyline points="15 3 21 3 21 9"/>
+              <polyline points="9 21 3 21 3 15"/>
+              <line x1="21" y1="3" x2="14" y2="10"/>
+              <line x1="3" y1="21" x2="10" y2="14"/>
+            </svg>
+            <span>Full Mirror</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Subtle Voice Feedback Toast -->
+      <div id="toastBar" class="toast hidden"></div>
+
+      <!-- Main 2-Column Fitting Studio -->
+      <main class="studio-grid">
+        <!-- LEFT: Smart Mirror Stage -->
+        <section class="mirror-column">
+          <div class="mirror-card">
+            <div id="mirrorViewport" class="mirror-viewport">
+              <img id="mirrorStream" class="mirror-image hidden" alt="Live Virtual Fitting Room Stream" />
+
+              <!-- Serene Standby Overlay (0% idle GPU/CPU until user starts!) -->
+              <div id="standbyOverlay" class="standby-overlay">
+                <p class="standby-eyebrow">LIVE VIRTUAL MIRROR</p>
+                <h1 class="standby-title">Try garments on in real time.</h1>
+                <p class="standby-copy">
+                  Step in front of your laptop camera, preview on studio models, or upload a photo.
+                  Mix tops and trousers simultaneously.
+                </p>
+                <div class="standby-cta-row">
+                  <button id="btnStartWebcamHero" class="btn btn-primary btn-lg">Start Live Camera</button>
+                  <button id="btnStartAdultHero" class="btn btn-outline btn-lg">Adult Studio Model</button>
+                  <button id="btnStartKidsHero" class="btn btn-outline btn-lg">Kids Studio Model</button>
+                </div>
+              </div>
+
+              <!-- Camera Notice Banner (graceful fallback message if hardware camera unavailable) -->
+              <div id="cameraBanner" class="camera-banner hidden"></div>
+
+              <!-- Floating Fullscreen Exit Button -->
+              <button id="btnExitFullscreen" class="btn btn-dark floating-exit hidden">
+                Exit Full Mirror
+              </button>
+            </div>
+
+            <!-- Interactive Split Ratio Slider (visible in Split Before/After mode) -->
+            <div id="splitSliderWrap" class="split-bar hidden">
+              <span class="split-label">Before</span>
+              <input id="splitSlider" type="range" min="15" max="85" value="50" class="split-range" />
+              <span class="split-label">Try-On</span>
+            </div>
+
+            <!-- Mirror Control Dock -->
+            <div class="mirror-dock">
+              <div class="dock-group">
+                <button id="btnStartStop" class="btn btn-primary">Start Camera</button>
+                <div class="segmented" role="group" aria-label="Input Source">
+                  <button class="seg-btn active" data-source="webcam">Camera</button>
+                  <button class="seg-btn" data-source="adult_photo">Adult</button>
+                  <button class="seg-btn" data-source="kids_photo">Kids</button>
+                </div>
+                <label class="btn btn-outline upload-label" title="Upload your own photo">
+                  Upload
+                  <input id="photoUploadInput" type="file" accept="image/png,image/jpeg,image/webp" hidden />
+                </label>
+              </div>
+
+              <div class="dock-group">
+                <div class="segmented" role="group" aria-label="Display View">
+                  <button class="seg-btn active" data-view="mirror">Mirror</button>
+                  <button class="seg-btn" data-view="split">Split</button>
+                  <button class="seg-btn" data-view="side_by_side">Side</button>
+                </div>
+                <div class="segmented" role="group" aria-label="Engine Quality">
+                  <button class="seg-btn active" data-render="ai">Neural GPU</button>
+                  <button class="seg-btn" data-render="fast">Fast CPU</button>
+                </div>
+                <button id="btnSnapshot" class="btn btn-outline" title="Save lookbook photo">Save Look</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Active Outfit Tray (Simultaneous Top + Bottom Wearing!) -->
+          <div class="outfit-bar">
+            <div class="outfit-slots">
+              <div class="outfit-slot" id="slotTop">
+                <span class="slot-tag">TOP</span>
+                <span id="slotTopName" class="slot-value">None selected</span>
+                <button id="btnClearTop" class="slot-clear hidden" title="Remove top">&times;</button>
+              </div>
+              <div class="outfit-slot" id="slotBottom">
+                <span class="slot-tag">BOTTOM</span>
+                <span id="slotBottomName" class="slot-value">None selected</span>
+                <button id="btnClearBottom" class="slot-clear hidden" title="Remove bottom">&times;</button>
+              </div>
+            </div>
+
+            <div class="outfit-nav">
+              <button id="btnPrevItem" class="btn btn-ghost btn-sm">&larr; Prev</button>
+              <button id="btnNextItem" class="btn btn-ghost btn-sm">Next &rarr;</button>
+              <button id="btnResetOutfit" class="btn btn-ghost btn-sm">Clear</button>
+            </div>
+          </div>
+
+          <!-- Collapsible Engineering Telemetry Strip -->
+          <div id="telemetryPanel" class="telemetry-panel hidden">
+            <div class="metric-cell">
+              <span class="metric-k">Live FPS</span>
+              <span id="mFps" class="metric-v">0.0</span>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-k">End-to-End</span>
+              <span id="mLatency" class="metric-v">0 ms</span>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-k">Engine</span>
+              <span id="mDevice" class="metric-v">IDLE</span>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-k">GPU VRAM</span>
+              <span id="mVram" class="metric-v">0.0 MB</span>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-k">Pose</span>
+              <span id="mPose" class="metric-v">--</span>
+            </div>
+            <div class="metric-cell">
+              <span class="metric-k">Breakdown</span>
+              <span id="mStages" class="metric-v">--</span>
+            </div>
+          </div>
+
+          <!-- Saved Lookbook Strip (appears automatically after saving a look) -->
+          <div id="lookbookWrap" class="lookbook-wrap hidden">
+            <div class="lookbook-head">
+              <span class="lookbook-title">Saved Looks</span>
+              <span id="lookbookCount" class="lookbook-count">0</span>
+            </div>
+            <div id="lookbookStrip" class="lookbook-strip"></div>
+          </div>
+        </section>
+
+        <!-- RIGHT: Curated Wardrobe Catalog -->
+        <aside class="catalog-column">
+          <div class="catalog-header">
+            <div class="catalog-title-row">
+              <h2 class="catalog-heading">Wardrobe</h2>
+              <span id="catalogCount" class="catalog-count">Loading...</span>
+            </div>
+
+            <!-- Category Tabs: All | Men | Women | Boys | Girls -->
+            <div id="categoryTabs" class="tab-row">
+              <button class="tab-btn active" data-cat="All">All</button>
+              <button class="tab-btn" data-cat="Men">Men</button>
+              <button class="tab-btn" data-cat="Women">Women</button>
+              <button class="tab-btn" data-cat="Boys">Boys</button>
+              <button class="tab-btn" data-cat="Girls">Girls</button>
+            </div>
+
+            <!-- Type Pills + Color + Search + HD Studio Toggle -->
+            <div class="filter-row">
+              <div id="typePills" class="pill-row">
+                <button class="pill-btn active" data-type="All">All Types</button>
+                <button class="pill-btn" data-type="Tops">Tops</button>
+                <button class="pill-btn" data-type="Bottoms">Bottoms</button>
+                <button class="pill-btn" data-type="Dresses">Dresses</button>
+              </div>
+            </div>
+
+            <div class="search-row">
+              <input
+                id="searchInput"
+                type="search"
+                class="text-input"
+                placeholder="Search garment, style, or ID..."
+                autocomplete="off"
+              />
+              <select id="colorSelect" class="select-input" aria-label="Filter by color">
+                <option value="All">All Colors</option>
+              </select>
+              <label class="toggle-chip" title="Toggle between curated HD Studio collection and full modest catalog">
+                <input id="hdOnlyCheckbox" type="checkbox" checked />
+                <span>HD Studio</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Garment Cards Grid -->
+          <div id="catalogGrid" class="catalog-grid"></div>
+
+          <div id="catalogFooter" class="catalog-footer hidden">
+            <button id="btnLoadMore" class="btn btn-outline btn-sm">Load More Pieces</button>
+          </div>
+        </aside>
+      </main>
+    </div>
+
+    <script type="module" src="/src/app.js"></script>
+  </body>
+</html>

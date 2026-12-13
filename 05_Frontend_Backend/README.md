@@ -40,7 +40,32 @@
 
 ---
 
-## 🛠️ أهم المكتبات والتقنيات المقترحة:
-- `streamlit`: لبناء واجهة سريعة وأنيقة جداً بـ Python فقط وبدون تعقيد.
-- `SpeechRecognition` أو `faster-whisper`: للمساعد الصوتي.
-- `opencv-python`: لعرض الإطارات في الوقت الفعلي.
+## 🛠️ أهم المكتبات والتقنيات المستخدمة:
+- **Backend:** `FastAPI`, `Uvicorn`, `WebSockets`, `Pydantic`, `OpenCV` (بث MJPEG مباشر بدون Base64، وإدارة جلسة وطقم كامل `Top + Bottom`).
+- **Frontend:** واجهة ويب نظيفة بتصميم متجر ملابس حديث (`index.html`, `src/styles/app.css`, `src/app.js`, `src/services/api.js`, `src/services/voice.js`) بدون تعقيد build خارجي.
+- **Voice Control:** دعم أوامر صوتية بالعربي والإنجليزي (مثل `Next`, `Pants`, `Boys`, `Split`, `Snapshot`, `بنطلون`, `مقارنة`, `صور`).
+
+---
+
+## ✅ حالة التنفيذ والتشغيل المباشر (100% مكتمل ومربوط بالمشروع كله)
+
+- ✅ `backend/application_config.py`: إعدادات السيرفر والكاميرا والمسارات.
+- ✅ `backend/session_manager.py`: إدارة جلسة المستخدم والطقم النشط (`Top + Bottom`) وفلاتر الكتالوج.
+- ✅ `backend/display_controller.py`: أوضاع عرض شاشة اللابتوب وحفظ لقطات Lookbook.
+- ✅ `backend/voice_controller.py`: مترجم الأوامر الصوتية (إنجليزي + عربي).
+- ✅ `backend/websocket_manager.py`: بث فوري للحالة ومقاييس الأداء (`FPS / Latency / VRAM`).
+- ✅ `backend/stream_service.py`: خدمة بث الكاميرا والصور الثابتة ورفع الصور المربوطة مباشرة بـ `04_Virtual_TryOn.VirtualTryOnEngine`.
+- ✅ `backend/api_routes.py` & `backend/main.py`: واجهات REST + MJPEG Stream + WebSocket.
+- ✅ `frontend/`: واجهة **Atelier Virtual Fitting Studio** (كاميرا لايف، صور رجالي وأطفال، رفع صورة، مقارنة Split/Side-by-Side، ملء الشاشة، طقم كامل، وفلاتر الفئة والنوع واللون).
+- ✅ `run_app.py`: تشغيل بضغطة واحدة (**Run ▶️** في VS Code) — يشغّل السيرفر ويفتح المتصفح تلقائيًا على `http://127.0.0.1:8000`!
+
+### ▶️ طريقة التشغيل:
+افتح `05_Frontend_Backend/run_app.py` واضغط **Run ▶️** (أو شغّل):
+```bash
+python 05_Frontend_Backend/run_app.py
+```
+
+### 🧪 تشغيل الاختبارات:
+```bash
+pytest 05_Frontend_Backend/backend/tests -v
+```

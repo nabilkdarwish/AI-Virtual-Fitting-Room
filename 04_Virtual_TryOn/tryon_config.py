@@ -94,5 +94,13 @@ class TryOnConfig:
     alignment_smoothing_alpha: float = 0.55  # EMA weight on current frame (1.0 = no smoothing)
     max_rotation_deg: float = 40.0
 
+    # Engine, Rendering & Full-Resolution Camera Compositing
+    work_resolution: int = 384  # Live working resolution for fast TPS + CUDA FP16 inference
+    async_mask_resolution: int = 256  # Native MediaPipe Multiclass resolution for background worker
+    render_unsharp_amount: float = 0.22  # Subtle fabric texture crispness strictly inside garment mask
+    compositor_edge_feather_px: int = 3  # Seamless anti-aliased blending back onto HD camera frame
+    compositor_temporal_alpha: float = 0.78  # Gentle temporal polish on garment zone only (1.0 = off)
+    enable_ai_refiner: bool = True  # Use 03_AI_Models GPU FP16 refiner by default (fallback: geometric)
+
 
 DEFAULT_TRYON_CONFIG = TryOnConfig()

@@ -54,14 +54,38 @@
 
 ## ✅ حالة التنفيذ والتشغيل
 
-### المرحلة الحالية (جاهزة الآن لبدء شغل محمد علاء في `03_AI_Models`)
-- ✅ `tryon_config.py`: إعدادات التحجيم والمحاذاة والتشويه الهندسي وفلاتر الحشمة للكتالوج.
-- ✅ `garment_loader.py`: تحميل كتالوج الملابس الكامل (`HD_Studio` + `Men/Women/Boys/Girls`) مع استبعاد الملابس الداخلية/غير اللائقة، وعزل خلفية القطعة (`RGBA`) واستخراج 12 نقطة تحكم تشريحية.
-- ✅ `garment_alignment.py`: محاذاة القطعة تلقائياً مع نقاط جسم يوسف (`01_Computer_Vision`) ومتولي (`02_Image_Processing`)، مع دعم اللقطة الكاملة ولقطة كاميرا اللاب القريبة (`hips_estimated=True`) ومنع الالتواء عند عكس المرآة.
-- ✅ `garment_warping.py`: تشويه هندسي بـ 3 أوضاع (`tps`, `perspective`, `affine`) بدون حواف سوداء (Premultiplied Alpha).
-- ✅ `ai_handoff.py` & `__init__.py`: دالة موحدة تسلم **محمد علاء (`03_AI_Models`)** كل المدخلات المطلوبة في خطوة واحدة!
+### ✅ المرحلة الكاملة (100% مكتمل ومربوط بـ `01_CV` + `02_IP` + `03_AI_Models`)
+- ✅ `tryon_config.py`: إعدادات التحجيم والمحاذاة والتشويه الهندسي وفلاتر الحشمة والدمج بدقة الكاميرا الأصلية.
+- ✅ `garment_loader.py`: تحميل كتالوج الملابس (`HD_Studio` + `Men/Women/Boys/Girls` + بناطيل + ملابس شتوي وأطفال)، عزل الخلفية (`RGBA`)، وتقسيم القطع تلقائيًا لـ 3 أجزاء مفصلية (`torso + 2 sleeves` أو `pelvis + 2 legs`).
+- ✅ `garment_alignment.py`: محاذاة مفصلية تتبع حركة الذراعين والرجلين في أي وضع مع `Deadband + Adaptive EMA` لمنع الرعشة.
+- ✅ `garment_warping.py`: تشويه هندسي بـ 3 أوضاع (`tps`, `perspective`, `affine`) مع ROI-bounded 3-part TPS warp بدون حواف سوداء.
+- ✅ `ai_handoff.py`: واجهة التسليم القياسية لموديول **محمد علاء (`03_AI_Models`)**.
+- ✅ `rendering.py`: تحسين تفاصيل القماش بعد الـ AI، مسار Geometric Fallback سريع بدون GPU، ودعم تلبيس **طقم كامل (تيشرت + بنطلون معًا)**.
+- ✅ `compositor.py`: فك الـ Letterbox padding والدمج السلس بدقة الكاميرا الأصلية (`640×480` / HD) بدون شرائط سوداء، مع 3 أوضاع عرض (`mirror`, `split`, `side_by_side`).
+- ✅ `tryon_engine.py`: المحرك الموحّد **`VirtualTryOnEngine`** (Async `02_IP` + `01_CV` + `03_AI_Models` + `04_TryOn`) جاهز مباشرة لموديول **نور (`05_Frontend_Backend`)**.
+- ✅ `run_tryon_demo.py`: ملف تشغيل مباشر من زرار **Run ▶️** لتجربة المرآة الكاملة لايف!
 
-### 🔗 واجهة الاستلام الجاهزة لـ محمد علاء (`03_AI_Models`)
+### 🔗 واجهة التشغيل المباشر لـ نور (`05_Frontend_Backend`)
+
+```python
+import importlib
+
+tryon = importlib.import_module("04_Virtual_TryOn")
+
+with tryon.VirtualTryOnEngine(device="auto") as engine:
+    # تلبيس قطعة واحدة أو طقم كامل (Top + Bottom معًا)
+    out = engine.process_frame(
+        frame_bgr,
+        top_id="HDM_W01",
+        bottom_id="HDM_B01",     # أو None لو قطعة واحدة بس
+        live_mode=True,
+        use_ai=True,
+        view_mode="mirror",      # "mirror" | "split" | "side_by_side"
+    )
+    final_frame_bgr = out.output_bgr  # نفس أبعاد الكاميرا الأصلية بدون شرائط سوداء!
+```
+
+### 🔗 واجهة الاستلام القياسية لـ محمد علاء (`03_AI_Models`)
 
 ```python
 import importlib
@@ -94,9 +118,12 @@ ai_inputs = tryon.prepare_inputs_for_ai_models(
 #     ai_inputs["preserve_mask"]          -> (512, 512) uint8 0/255
 ```
 
-- تشغيل اختبارات الموديول والربط مع `01` و`02`:
+- تشغيل اختبارات الموديول والربط الكامل مع `01` و`02` و`03`:
 ```bash
 pytest 04_Virtual_TryOn/tests -v
 ```
 
-*(الخطوة التالية بعد استلام `03_AI_Models`: إضافة `rendering.py` و`compositor.py` و`tryon_engine.py` لدمج الإخراج النهائي مع `05_Frontend_Backend`.)*
+- تشغيل المرآة الكاملة لايف مباشرة (أو من زرار **Run ▶️** في VS Code):
+```bash
+python 04_Virtual_TryOn/run_tryon_demo.py
+```

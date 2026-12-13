@@ -1,11 +1,13 @@
 """Public package for 04_Virtual_TryOn (Nabil — Team Leader).
 
-Currently provides the verified Stage 1–3 garment preparation & AI handoff pipeline so
-03_AI_Models (Mohamed Alaa) can immediately consume aligned/warped garments and body keypoints:
-1. `GarmentLoader` & `GarmentItem` / `LoadedGarment`: catalog loading, modesty filter, RGBA isolation
-2. `GarmentAligner` & `AlignmentGeometry`: body-to-garment alignment (full-body & close-up laptop)
-3. `GarmentWarper` & `WarpedGarmentResult`: TPS, Perspective, and Affine cloth warping
-4. `prepare_inputs_for_ai_models` & `align_and_warp_garment`: standardized handoff to `03_AI_Models`
+Complete end-to-end Virtual Try-On Engine uniting all 4 core modules:
+1. `GarmentLoader` & `GarmentItem` / `LoadedGarment` / `GarmentPart`: catalog, modesty filter, RGBA isolation, 3-part rigging
+2. `GarmentAligner` & `AlignmentGeometry` / `ArticulatedPartGeometry`: mirror-invariant articulated body alignment
+3. `GarmentWarper` & `WarpedGarmentResult`: ROI-bounded 3-part TPS, Perspective, and Affine cloth warping
+4. `prepare_inputs_for_ai_models` & `GarmentPreparationPipeline`: standardized handoff to `03_AI_Models`
+5. `GarmentRenderer` & `RenderedTryOnLayer`: AI detail refinement, fast geometric fallback, and multi-garment outfit layering
+6. `TryOnCompositor` & `CompositedFrame`: native HD camera-space un-padding, seamless blending, and Before/After views
+7. `VirtualTryOnEngine` & `TryOnFrameOutput`: unified real-time engine ready for `05_Frontend_Backend`
 """
 
 from __future__ import annotations
@@ -17,8 +19,10 @@ try:
         align_and_warp_garment,
         prepare_inputs_for_ai_models,
     )
+    from .compositor import CompositedFrame, TryOnCompositor, unpad_from_square_canvas
     from .garment_alignment import (
         AlignmentGeometry,
+        ArticulatedPartGeometry,
         GarmentAligner,
         TemporalAlignmentSmoother,
         normalize_body_keypoints,
@@ -26,13 +30,17 @@ try:
     from .garment_loader import (
         GarmentItem,
         GarmentLoader,
+        GarmentPart,
         LoadedGarment,
         extract_garment_anchors,
+        extract_garment_parts,
         is_garment_modest,
         normalize_clothing_type,
     )
     from .garment_warping import GarmentWarper, WarpedGarmentResult
+    from .rendering import GarmentRenderer, RenderedTryOnLayer
     from .tryon_config import DEFAULT_TRYON_CONFIG, TryOnConfig
+    from .tryon_engine import TryOnFrameOutput, VirtualTryOnEngine
 except ImportError:
     from ai_handoff import (
         AIModelInputBundle,
@@ -40,8 +48,10 @@ except ImportError:
         align_and_warp_garment,
         prepare_inputs_for_ai_models,
     )
+    from compositor import CompositedFrame, TryOnCompositor, unpad_from_square_canvas
     from garment_alignment import (
         AlignmentGeometry,
+        ArticulatedPartGeometry,
         GarmentAligner,
         TemporalAlignmentSmoother,
         normalize_body_keypoints,
@@ -49,13 +59,17 @@ except ImportError:
     from garment_loader import (
         GarmentItem,
         GarmentLoader,
+        GarmentPart,
         LoadedGarment,
         extract_garment_anchors,
+        extract_garment_parts,
         is_garment_modest,
         normalize_clothing_type,
     )
     from garment_warping import GarmentWarper, WarpedGarmentResult
+    from rendering import GarmentRenderer, RenderedTryOnLayer
     from tryon_config import DEFAULT_TRYON_CONFIG, TryOnConfig
+    from tryon_engine import TryOnFrameOutput, VirtualTryOnEngine
 
 __all__ = [
     # Config
@@ -63,13 +77,16 @@ __all__ = [
     "DEFAULT_TRYON_CONFIG",
     # Garment Loading & Catalog
     "GarmentItem",
+    "GarmentPart",
     "LoadedGarment",
     "GarmentLoader",
     "extract_garment_anchors",
+    "extract_garment_parts",
     "is_garment_modest",
     "normalize_clothing_type",
     # Alignment & Keypoints
     "AlignmentGeometry",
+    "ArticulatedPartGeometry",
     "GarmentAligner",
     "TemporalAlignmentSmoother",
     "normalize_body_keypoints",
@@ -81,4 +98,13 @@ __all__ = [
     "GarmentPreparationPipeline",
     "align_and_warp_garment",
     "prepare_inputs_for_ai_models",
+    # Rendering & Full-HD Compositing
+    "GarmentRenderer",
+    "RenderedTryOnLayer",
+    "TryOnCompositor",
+    "CompositedFrame",
+    "unpad_from_square_canvas",
+    # Unified Real-Time Virtual Try-On Engine
+    "VirtualTryOnEngine",
+    "TryOnFrameOutput",
 ]

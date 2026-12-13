@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
-import sys
 import base64
+import binascii
 import io
+import sys
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconnect
-from PIL import Image
+from fastapi.concurrency import run_in_threadpool
+from PIL import Image, ImageOps
 
 try:
     from .application_config import settings
@@ -37,8 +39,12 @@ def decode_base64_image(value: str) -> np.ndarray:
     payload = value.strip()
     if "," in payload:
         payload = payload.split(",", 1)[1]
-    raw = base64.b64decode(payload, validate=False)
-    with Image.open(io.BytesIO(raw)) as image:
+    try:
+        raw = base64.b64decode(payload, validate=False)
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError(f"Invalid base64 image payload: {exc}") from exc
+    with Image.open(io.BytesIO(raw)) as raw_image:
+        image = ImageOps.exif_transpose(raw_image)
         return np.asarray(image.convert("RGB"), dtype=np.uint8)
 
 
@@ -204,9 +210,15 @@ def create_router(
                 engine_mode=str(payload.get("engine_mode") or "fast_warp"),
                 warping_method=str(payload.get("warping_method") or "tps"),
                 blend_mode=str(payload.get("blend_mode") or "feathered"),
+                fit_scale_multiplier=float(payload.get("fit_scale_multiplier") or 1.0),
+                vertical_offset_ratio=float(payload.get("vertical_offset_ratio") or 0.0),
+                enable_lighting_match=bool(payload.get("enable_lighting_match", True)),
+                enable_body_shading=bool(payload.get("enable_body_shading", True)),
             ).validate()
             person_rgb = decode_base64_image(person_value)
-            result = get_tryon_engine().process_frame(
+            engine = get_tryon_engine()
+            result = await run_in_threadpool(
+                engine.process_frame,
                 frame=person_rgb,
                 garment=garment_source,
                 clothing_type=str(payload.get("clothing_type") or "Tops"),
@@ -214,7 +226,7 @@ def create_router(
                 return_intermediates=False,
                 config=config,
             )
-        except (ValueError, OSError) as exc:
+        except (ValueError, TypeError, OSError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
         await websocket_manager.broadcast(
@@ -259,21 +271,32 @@ def create_router(
         try:
             from tryon_config import TryOnConfig
 
+            seg_method = payload.get("segmentation_method")
             config = TryOnConfig(
                 engine_mode="fast_warp",
                 warping_method=str(payload.get("warping_method") or "tps"),
                 blend_mode=str(payload.get("blend_mode") or "feathered"),
+                fit_scale_multiplier=float(payload.get("fit_scale_multiplier") or 1.0),
+                vertical_offset_ratio=float(payload.get("vertical_offset_ratio") or 0.0),
+                enable_lighting_match=bool(payload.get("enable_lighting_match", True)),
+                enable_body_shading=bool(payload.get("enable_body_shading", True)),
+                segmentation_method=str(seg_method) if seg_method else None,
             ).validate()
             person_rgb = decode_base64_image(person_value)
-            result = get_tryon_engine().process_frame(
+            if bool(payload.get("mirror_flip", True)):
+                person_rgb = np.ascontiguousarray(person_rgb[:, ::-1])
+            engine = get_tryon_engine()
+            result = await run_in_threadpool(
+                engine.process_frame,
                 frame=person_rgb,
                 garment=garment_source,
                 clothing_type=str(payload.get("clothing_type") or item.get("clothing_type") or "Tops"),
                 is_live_video=True,
                 return_intermediates=False,
                 config=config,
+                segmentation_method=config.segmentation_method,
             )
-        except (ValueError, OSError) as exc:
+        except (ValueError, TypeError, OSError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
         return {
@@ -295,7 +318,10 @@ def create_router(
 
         mode = payload.get("mode", "split")
         controller = DisplayController(fullscreen=mode in {"fullscreen", "full_mirror"})
-        result = controller.set_mode(mode)
+        try:
+            result = controller.set_mode(mode)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         await websocket_manager.broadcast({"type": "display.updated", "payload": result})
         return result
 
@@ -308,7 +334,7 @@ def create_router(
 
     @router.post("/api/voice/listen")
     async def listen_voice() -> dict[str, str | None]:
-        return voice.listen_once()
+        return await run_in_threadpool(voice.listen_once)
 
     @router.websocket("/ws")
     async def websocket_endpoint(websocket: WebSocket) -> None:

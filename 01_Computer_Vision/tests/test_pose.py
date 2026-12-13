@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -27,11 +29,14 @@ from pose_estimation import (
     BasePoseDetector,
     LandmarkPoint,
     PoseDetectionOutput,
+    PoseEstimator,
     RawLandmark,
+    compute_derived_anchors,
     compute_torso_metrics,
     normalized_to_pixel,
 )
 from pose_smoothing import PoseSmoother
+from renderer import MirrorOverlayRenderer
 from vision_config import VisionConfig
 
 
@@ -232,6 +237,7 @@ class TestPoseAndTrackingPipeline(unittest.TestCase):
         raw_json = json.loads(r0.to_json())
         self.assertTrue(raw_json["person_detected"])
         self.assertEqual(raw_json["color_space"], "RGB")
+        self.assertIsInstance(r0.annotated_bgr_frame, np.ndarray)
 
         if JsonSessionExporter is not None:
             with tempfile.TemporaryDirectory() as tmpdir:
@@ -243,6 +249,121 @@ class TestPoseAndTrackingPipeline(unittest.TestCase):
                 saved = json.loads(out_json.read_text(encoding="utf-8"))
                 self.assertEqual(saved["summary"]["total_frames"], 2)
                 self.assertEqual(saved["summary"]["detected_frames"], 1)
+
+    def test_closeup_shot_estimates_chest_and_waist_when_hips_clipped(self):
+        lms = {
+            "left_shoulder": LandmarkPoint(
+                "left_shoulder", 0.35, 0.45, 0.0, 448, 324, 0.94, True, True, 11
+            ),
+            "right_shoulder": LandmarkPoint(
+                "right_shoulder", 0.65, 0.45, 0.0, 832, 324, 0.94, True, True, 12
+            ),
+            "left_hip": LandmarkPoint(
+                "left_hip", 0.36, 1.0, 0.0, 460, 719, 0.0, False, False, 23
+            ),
+            "right_hip": LandmarkPoint(
+                "right_hip", 0.64, 1.0, 0.0, 819, 719, 0.0, False, False, 24
+            ),
+        }
+        torso = compute_torso_metrics(lms, 1280, 720)
+        self.assertIsNotNone(torso)
+        self.assertGreater(torso.chest_center_px[1], torso.shoulder_center_px[1])
+        self.assertGreater(torso.waist_center_px[1], torso.chest_center_px[1])
+        self.assertGreater(torso.torso_height_px, 400.0)
+
+        anchors = compute_derived_anchors(lms, torso)
+        self.assertIn("chest", anchors)
+        self.assertIn("waist", anchors)
+        self.assertAlmostEqual(anchors["chest"].confidence, 0.94, places=3)
+
+    def test_renderer_loaded_by_frame_processor(self):
+        cfg = VisionConfig(headless=True)
+        with FrameProcessor(config=cfg, detector=_MockPose33Detector()) as proc:
+            self.assertIsInstance(proc.renderer, MirrorOverlayRenderer)
+            res = proc.process_frame(np.full((64, 64, 3), 180, dtype=np.uint8))
+            self.assertIsNotNone(res.annotated_bgr_frame)
+            self.assertEqual(res.annotated_bgr_frame.shape, (64, 64, 3))
+
+    def test_pose_estimator_tasks_backend_without_mp_solutions(self):
+        fake_lms = []
+        for idx, name in MEDIAPIPE_33_LANDMARKS.items():
+            x, y, vis = 0.5, 0.5, 0.92
+            if name == "left_shoulder":
+                x, y = 0.38, 0.35
+            elif name == "right_shoulder":
+                x, y = 0.62, 0.35
+            elif name in ("left_hip", "right_hip"):
+                x = 0.40 if name == "left_hip" else 0.60
+                y = 1.02  # Clipped below frame edge in close-up
+            fake_lms.append(types.SimpleNamespace(x=x, y=y, z=-0.02, visibility=vis))
+
+        created_instances = []
+
+        class _FakeLandmarker:
+            def __init__(self, options):
+                self.options = options
+                self.timestamps = []
+                self.closed = False
+                created_instances.append(self)
+
+            def detect_for_video(self, image, timestamp_ms):
+                self.timestamps.append(timestamp_ms)
+                return types.SimpleNamespace(pose_landmarks=[fake_lms])
+
+            def close(self):
+                self.closed = True
+
+        fake_mp = types.ModuleType("mediapipe")
+        fake_mp.ImageFormat = types.SimpleNamespace(SRGB="SRGB")
+        fake_mp.Image = lambda image_format, data: types.SimpleNamespace(
+            image_format=image_format, data=data
+        )
+        fake_mp_tasks = types.ModuleType("mediapipe.tasks")
+        fake_mp_tasks_python = types.ModuleType("mediapipe.tasks.python")
+        fake_mp_tasks_python.BaseOptions = lambda **kw: types.SimpleNamespace(**kw)
+        fake_mp_vision = types.ModuleType("mediapipe.tasks.python.vision")
+        fake_mp_vision.RunningMode = types.SimpleNamespace(IMAGE="IMAGE", VIDEO="VIDEO")
+        fake_mp_vision.PoseLandmarkerOptions = lambda **kw: types.SimpleNamespace(**kw)
+        fake_mp_vision.PoseLandmarker = types.SimpleNamespace(
+            create_from_options=lambda opts: _FakeLandmarker(opts)
+        )
+        fake_mp_tasks.python = fake_mp_tasks_python
+        fake_mp_tasks_python.vision = fake_mp_vision
+        fake_mp.tasks = fake_mp_tasks
+
+        with tempfile.NamedTemporaryFile(suffix=".task", delete=False) as tmp:
+            tmp.write(b"fake-tflite-bundle")
+            task_path = Path(tmp.name)
+
+        try:
+            modules_patch = {
+                "mediapipe": fake_mp,
+                "mediapipe.tasks": fake_mp_tasks,
+                "mediapipe.tasks.python": fake_mp_tasks_python,
+                "mediapipe.tasks.python.vision": fake_mp_vision,
+            }
+            with mock.patch.dict(sys.modules, modules_patch):
+                cfg = VisionConfig(pose_model_path=str(task_path))
+                est = PoseEstimator(cfg)
+                self.assertEqual(est._backend, "tasks")
+                out1 = est.detect(np.zeros((120, 160, 3), dtype=np.uint8))
+                out2 = est.detect(np.zeros((120, 160, 3), dtype=np.uint8))
+                self.assertTrue(out1.person_detected)
+                self.assertEqual(out1.landmarks["left_hip"].confidence, 0.0)
+                self.assertGreater(out1.landmarks["left_shoulder"].confidence, 0.9)
+                self.assertGreater(
+                    created_instances[0].timestamps[1],
+                    created_instances[0].timestamps[0],
+                )
+                est.reset_video_state()
+                self.assertTrue(created_instances[0].closed)
+                self.assertEqual(len(created_instances), 2)
+                est.close()
+                self.assertTrue(created_instances[1].closed)
+                with self.assertRaises(RuntimeError):
+                    est.detect(np.zeros((120, 160, 3), dtype=np.uint8))
+        finally:
+            task_path.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

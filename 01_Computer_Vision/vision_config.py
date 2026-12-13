@@ -32,6 +32,7 @@ class VisionConfig:
     min_visibility_threshold: float = 0.50
     enable_segmentation: bool = False
     static_image_mode: bool = False
+    pose_model_path: str | None = None
 
     # Temporal smoothing ("moving_average", "ema", "one_euro", "none")
     smoothing_method: str = "moving_average"

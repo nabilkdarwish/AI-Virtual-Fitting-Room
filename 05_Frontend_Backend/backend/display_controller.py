@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import cv2
-
 
 class DisplayController:
     VALID_MODES = {"split", "fullscreen", "full_mirror"}
@@ -23,12 +21,14 @@ class DisplayController:
 
     def configure_window(self) -> dict[str, bool | str]:
         try:
+            import cv2
+
             cv2.namedWindow(self.window_name, cv2.WINDOW_NORMAL)
             cv2.setWindowProperty(
                 self.window_name,
                 cv2.WND_PROP_FULLSCREEN,
                 cv2.WINDOW_FULLSCREEN if self.fullscreen else cv2.WINDOW_NORMAL,
             )
-        except cv2.error:
+        except Exception:
             pass
         return {"fullscreen": self.fullscreen, "mode": self.mode}

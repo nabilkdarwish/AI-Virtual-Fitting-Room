@@ -159,33 +159,58 @@ def _isolate_rgb_background_to_rgba(rgb: np.ndarray) -> np.ndarray:
     bg_is_white_studio = float(bg_median[0]) > 195.0 and float(
         np.hypot(bg_median[1] - 128.0, bg_median[2] - 128.0)
     ) < 10.0
-    if bg_is_white_studio:
-        chroma = np.hypot(lab[:, :, 1] - 128.0, lab[:, :, 2] - 128.0)
-        # Check whether the garment itself is colored (not a pure white shirt)
-        center_crop = lab[h // 4 : (3 * h) // 4, w // 4 : (3 * w) // 4]
-        center_chroma = float(np.percentile(np.hypot(center_crop[:, :, 1] - 128.0, center_crop[:, :, 2] - 128.0), 75))
-        if center_chroma > 14.0:
-            bg_seed = (
-                (dist < 22.0)
-                | (
-                    (chroma < 8.0)
-                    & (lab[:, :, 0] > 95.0)
-                    & (lab[:, :, 0] <= float(bg_median[0]) + 4.0)
-                )
-            ).astype(np.uint8)
+    center_crop = lab[h // 4 : (3 * h) // 4, w // 4 : (3 * w) // 4]
+    center_l = float(np.median(center_crop[:, :, 0]))
+    center_chroma = float(
+        np.percentile(np.hypot(center_crop[:, :, 1] - 128.0, center_crop[:, :, 2] - 128.0), 75)
+    )
+
+    if bg_is_white_studio and abs(float(bg_median[0]) - center_l) < 16.0 and center_chroma < 10.0:
+        # White/light garment on white studio backdrop: combine tight border threshold + Canny contour + GrabCut
+        gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+        edges = cv2.Canny(cv2.GaussianBlur(gray, (5, 5), 0), 14, 42)
+        edges = cv2.dilate(edges, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)), iterations=2)
+        tight_bg = (dist < 8.0) & (edges == 0)
+        _, labels = cv2.connectedComponents(tight_bg.astype(np.uint8), connectivity=4)
+        border_labels = (
+            set(np.unique(labels[0, :]))
+            | set(np.unique(labels[-1, :]))
+            | set(np.unique(labels[:, 0]))
+            | set(np.unique(labels[:, -1]))
+        )
+        border_labels.discard(0)
+        fg_mask = np.where(np.isin(labels, list(border_labels)), 0, 255).astype(np.uint8)
+        fg_mask = cv2.morphologyEx(
+            fg_mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
+        )
+    else:
+        if bg_is_white_studio:
+            chroma = np.hypot(lab[:, :, 1] - 128.0, lab[:, :, 2] - 128.0)
+            if center_chroma > 14.0:
+                bg_seed = (
+                    (dist < 22.0)
+                    | (
+                        (chroma < 8.0)
+                        & (lab[:, :, 0] > 95.0)
+                        & (lab[:, :, 0] <= float(bg_median[0]) + 4.0)
+                    )
+                ).astype(np.uint8)
+            else:
+                bg_seed = (dist < 18.0).astype(np.uint8)
         else:
             bg_seed = (dist < 18.0).astype(np.uint8)
-    else:
-        bg_seed = (dist < 18.0).astype(np.uint8)
-    num_lbl, labels = cv2.connectedComponents(bg_seed, connectivity=4)
-    border_labels = set(np.unique(labels[0, :])) | set(np.unique(labels[-1, :]))
-    border_labels |= set(np.unique(labels[:, 0])) | set(np.unique(labels[:, -1]))
-    border_labels.discard(0)
 
-    is_bg = np.isin(labels, list(border_labels))
-    fg_mask = np.where(is_bg, 0, 255).astype(np.uint8)
+        _, labels = cv2.connectedComponents(bg_seed, connectivity=4)
+        border_labels = (
+            set(np.unique(labels[0, :]))
+            | set(np.unique(labels[-1, :]))
+            | set(np.unique(labels[:, 0]))
+            | set(np.unique(labels[:, -1]))
+        )
+        border_labels.discard(0)
+        fg_mask = np.where(np.isin(labels, list(border_labels)), 0, 255).astype(np.uint8)
 
-    # Refine with elliptical morphology & keep largest component
+    # Refine with elliptical morphology, keep largest component, and fill interior fabric holes
     k_small = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
     fg_mask = cv2.morphologyEx(fg_mask, cv2.MORPH_OPEN, k_small)
     fg_mask = cv2.morphologyEx(fg_mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
@@ -194,6 +219,13 @@ def _isolate_rgb_background_to_rgba(rgb: np.ndarray) -> np.ndarray:
     if num_c > 1:
         largest = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
         fg_mask = np.where(c_labels == largest, 255, 0).astype(np.uint8)
+
+    # Fill interior holes completely enclosed inside the garment silhouette (e.g. white prints/buttons)
+    contours, _ = cv2.findContours(fg_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if contours:
+        filled = np.zeros_like(fg_mask)
+        cv2.drawContours(filled, contours, -1, 255, thickness=cv2.FILLED)
+        fg_mask = filled
 
     # Fallback if nearly empty (e.g., garment fills entire frame)
     if float(np.count_nonzero(fg_mask)) / float(fg_mask.size) < 0.03:

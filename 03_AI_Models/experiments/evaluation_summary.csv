@@ -1,0 +1,4 @@
+garment_id,device_used,precision_used,latency_ms,peak_vram_mb,preserve_zone_mae,preserve_zone_psnr_db,illumination_delta_l,neural_vs_naive_ssim,neural_vs_naive_psnr_db
+HDM028,cuda,fp16,44.25,30.35,0.7878,40.98,51.45,0.9513,20.573
+HDM001,cuda,fp16,40.21,30.35,0.2989,45.81,21.52,0.9613,24.586
+HDM044,cuda,fp16,50.13,30.35,0.2883,46.19,41.03,0.9549,23.694

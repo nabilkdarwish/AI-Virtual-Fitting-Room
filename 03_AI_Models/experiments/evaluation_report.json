@@ -1,0 +1,81 @@
+{
+  "hardware": {
+    "cuda_available": true,
+    "gpu_name": "Quadro T2000",
+    "total_vram_gb": 3.63,
+    "fp16_supported": true,
+    "torch_version": "2.14.1+cu132"
+  },
+  "model_info": {
+    "model_id": "tryon_refiner",
+    "param_count": 1696492,
+    "checkpoint_size_mb": 6.51,
+    "input_size": 192,
+    "best_epoch": 10,
+    "checkpoint_training_metrics": {
+      "best_val_loss": 0.21619,
+      "best_val_ssim": 0.9067,
+      "best_val_psnr": 24.566,
+      "overfit_gap_at_best": -0.01861,
+      "train_samples": 2400,
+      "val_samples": 300,
+      "test_samples": 300
+    }
+  },
+  "benchmark": {
+    "primary": {
+      "device": "cuda",
+      "precision": "fp16",
+      "mean_latency_ms": 42.13,
+      "min_latency_ms": 39.14,
+      "approx_fps": 23.7,
+      "peak_vram_mb": 30.35
+    },
+    "cpu_fallback": {
+      "device": "cpu",
+      "precision": "fp32",
+      "mean_latency_ms": 55.58,
+      "min_latency_ms": 53.89,
+      "approx_fps": 18.0,
+      "peak_vram_mb": 0.0
+    }
+  },
+  "per_garment_results": [
+    {
+      "garment_id": "HDM028",
+      "device_used": "cuda",
+      "precision_used": "fp16",
+      "latency_ms": 44.25,
+      "peak_vram_mb": 30.35,
+      "preserve_zone_mae": 0.7878,
+      "preserve_zone_psnr_db": 40.98,
+      "illumination_delta_l": 51.45,
+      "neural_vs_naive_ssim": 0.9513,
+      "neural_vs_naive_psnr_db": 20.573
+    },
+    {
+      "garment_id": "HDM001",
+      "device_used": "cuda",
+      "precision_used": "fp16",
+      "latency_ms": 40.21,
+      "peak_vram_mb": 30.35,
+      "preserve_zone_mae": 0.2989,
+      "preserve_zone_psnr_db": 45.81,
+      "illumination_delta_l": 21.52,
+      "neural_vs_naive_ssim": 0.9613,
+      "neural_vs_naive_psnr_db": 24.586
+    },
+    {
+      "garment_id": "HDM044",
+      "device_used": "cuda",
+      "precision_used": "fp16",
+      "latency_ms": 50.13,
+      "peak_vram_mb": 30.35,
+      "preserve_zone_mae": 0.2883,
+      "preserve_zone_psnr_db": 46.19,
+      "illumination_delta_l": 41.03,
+      "neural_vs_naive_ssim": 0.9549,
+      "neural_vs_naive_psnr_db": 23.694
+    }
+  ]
+}

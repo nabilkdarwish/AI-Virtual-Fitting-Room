@@ -20,7 +20,7 @@
 | **2. محمد متولي** | [`02_Image_Processing/`](./02_Image_Processing/) | **معالجة الصورة والعزل**: ضبط الإضاءة (CLAHE)، العزل متعدد الفئات (MediaPipe Multiclass/Binary)، حماية الوجه والشعر واليدين (`preserve_mask`)، وتوليد قناع الملابس (`agnostic_mask`). | ✅ مكتمل ومختبر |
 | **3. محمد علاء** | [`03_AI_Models/`](./03_AI_Models/) | **موديلات الذكاء الاصطناعي**: تكامل موديل **CatVTON Diffusion** (مع Fallback تلقائي على CPU)، أبحاث مقارنة الموديلات، وحساب مقاييس الجودة (PSNR / SSIM). | ✅ مكتمل ومختبر |
 | **4. نبيل (Leader)** | [`04_Virtual_TryOn/`](./04_Virtual_TryOn/) | **محرك التلبيس والتكامل الرئيسي**: تحميل وعزل الملابس (بما في ذلك إزالة الموديل البشري من صور الكتالوج)، محاذاة الجسم، التشويه الهندسي (TPS / Perspective / Affine)، الإضاءة والتظليل ثلاثي الأبعاد، الدمج مع حماية الوجه واليدين، وربط كل الموديولات في `TryOnEngine`. | ✅ مكتمل ومختبر |
-| **5. نور** | [`05_Frontend_Backend/`](./05_Frontend_Backend/) | **الواجهة والعرض على اللابتوب**: واجهة التطبيق التفاعلية (`frontend/app.py` بـ Streamlit)، تصفح وبحث الكتالوج، Live Mirror، والباك إند والأوامر الصوتية. | 🟡 الواجهة مكتملة / الباك إند قيد الاستكمال |
+| **5. نور** | [`05_Frontend_Backend/`](./05_Frontend_Backend/) | **الباك إند والواجهة والعرض على اللابتوب**: خادم FastAPI، بث MJPEG المباشر، محرك ترشيح الأزياء الشخصي، الأوامر الصوتية (عربي/إنجليزي)، وربط الواجهة بمحرك التلبيس. | ✅ الباك إند مكتمل / جاهز لاستكمال الواجهة |
 
 ---
 
@@ -45,7 +45,7 @@
        │
        ▼
 4. 05_Frontend_Backend (نور)
-   - عرض النتيجة لايف في واجهة Streamlit مع الكتالوج، معاينة الـ Pose Skeleton، وتحميل النتيجة PNG.
+   - عرض النتيجة لايف عبر FastAPI + MJPEG Stream + WebSocket، مع محرك ترشيح الأزياء الشخصي والأوامر الصوتية.
 ```
 
 ---
@@ -84,16 +84,22 @@ python 02_Image_Processing/download_models.py
 ```
 *(يقوم تلقائياً بتحميل `selfie_segmenter.tflite` و `selfie_multiclass_256x256.tflite` و `pose_landmarker_full.task` داخل `Models/pretrained/`).*
 
-### 3. تشغيل المشروع (3 طرق سهلة عبر `run.py`)
+### 3. تشغيل المشروع (عبر `run.py`)
 ```bash
-# 1) تشغيل واجهة الويب الكاملة (Streamlit Virtual Fitting Room) على http://localhost:8501
+# 1) تشغيل خادم FastAPI وفتح Swagger API Docs (/docs) لاختبار الباك إند بالكامل
+python run.py --docs
+
+# 2) تشغيل الباك إند مع واجهة الويب على http://127.0.0.1:8000
 python run.py
 
-# 2) تشغيل المرآة اللايف مباشرة عبر نافذة OpenCV (بدون متصفح — اضغط Q للإغلاق)
+# 3) اختبار وتشخيص الباك إند والموديلات والترشيحات تلقائياً
+python run.py --check
+
+# 4) تشغيل المرآة اللايف مباشرة عبر نافذة OpenCV (بدون متصفح — اضغط Q للإغلاق)
 python run.py --webcam
 
-# 3) تجربة سريعة على صورة شخصية + صورة قطعة ملابس من سطر الأوامر
-python run.py --photo person.jpg --garment shirt.jpg --out result.png
+# 5) تجربة سريعة على صورة شخصية + صورة قطعة ملابس من سطر الأوامر
+python run.py --photo person.jpg --garment HDM_W01 --out result.png
 ```
 
 > **ملاحظة حول أوضاع التشغيل والأداء:**

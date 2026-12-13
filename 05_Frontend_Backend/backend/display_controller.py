@@ -21,7 +21,6 @@ class DisplayController:
     def __init__(self, config: AppConfig = DEFAULT_APP_CONFIG) -> None:
         self.config = config
         self.snapshots_dir = Path(config.snapshots_dir)
-        self.snapshots_dir.mkdir(parents=True, exist_ok=True)
 
     def save_snapshot(
         self,
@@ -77,3 +76,36 @@ class DisplayController:
         except ValueError:
             return None
         return cand if cand.is_file() else None
+
+    def delete_snapshot(self, filename: str) -> bool:
+        """Delete a saved snapshot safely if it exists inside snapshots_dir."""
+        target = self.resolve_snapshot_path(filename)
+        if target is None:
+            return False
+        target.unlink(missing_ok=True)
+        return True
+
+    def get_display_presets(self) -> list[dict[str, Any]]:
+        """Describe supported laptop mirror and holographic display modes."""
+        return [
+            {
+                "id": "mirror",
+                "label": "Full Mirror",
+                "description": "Single native-resolution smart fitting mirror.",
+            },
+            {
+                "id": "split",
+                "label": "Split Before/After",
+                "description": "Interactive wipe comparing original frame and virtual try-on.",
+            },
+            {
+                "id": "side_by_side",
+                "label": "Side by Side",
+                "description": "Dual comparison view: original camera next to virtual try-on.",
+            },
+            {
+                "id": "hologram",
+                "label": "Holographic 4-Way",
+                "description": "Pepper's Ghost 4-orientation dark-stage holographic mirror output.",
+            },
+        ]

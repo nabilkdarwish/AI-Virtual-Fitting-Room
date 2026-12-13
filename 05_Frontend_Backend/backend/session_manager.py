@@ -10,7 +10,7 @@ from typing import Any
 
 
 VALID_SOURCES = frozenset({"webcam", "adult_photo", "kids_photo", "uploaded"})
-VALID_VIEWS = frozenset({"mirror", "split", "side_by_side"})
+VALID_VIEWS = frozenset({"mirror", "split", "side_by_side", "hologram"})
 VALID_RENDER_MODES = frozenset({"ai", "fast"})
 
 
@@ -27,9 +27,10 @@ class SessionState:
     # Simultaneous Outfit slots (supports single Top, single Bottom, or Full Outfit Top+Bottom!)
     top_id: str | None = "HDM_W01"
     bottom_id: str | None = None
+    last_selected_id: str | None = "HDM_W01"
 
     # Display & rendering controls
-    view_mode: str = "mirror"  # "mirror" | "split" | "side_by_side"
+    view_mode: str = "mirror"  # "mirror" | "split" | "side_by_side" | "hologram"
     split_ratio: float = 0.50
     render_mode: str = "ai"  # "ai" (CUDA FP16) | "fast" (Geometric CPU)
     fullscreen_mirror: bool = False
@@ -40,15 +41,18 @@ class SessionState:
     filter_color: str = "All"
     filter_hd_only: bool = True
 
-    # Live telemetry (updated truthfully by LiveMirrorService)
+    # Live telemetry & personalization cues (updated truthfully by LiveMirrorService)
     person_detected: bool = False
     active_engine_mode: str = "idle"
     device_used: str = "auto"
     precision_used: str = "fp16"
+    ai_available: bool = True
+    ai_error: str | None = None
     live_fps: float = 0.0
     total_latency_ms: float = 0.0
     peak_vram_mb: float = 0.0
     stage_timings_ms: dict[str, float] = field(default_factory=dict)
+    body_profile: dict[str, Any] = field(default_factory=dict)
 
     last_voice_transcript: str = ""
     last_voice_action: str = ""
@@ -63,6 +67,7 @@ class SessionState:
             "camera_error": self.camera_error,
             "top_id": self.top_id,
             "bottom_id": self.bottom_id,
+            "last_selected_id": self.last_selected_id,
             "view_mode": self.view_mode,
             "split_ratio": round(self.split_ratio, 3),
             "render_mode": self.render_mode,
@@ -75,10 +80,13 @@ class SessionState:
             "active_engine_mode": self.active_engine_mode,
             "device_used": self.device_used,
             "precision_used": self.precision_used,
+            "ai_available": self.ai_available,
+            "ai_error": self.ai_error,
             "live_fps": round(self.live_fps, 1),
             "total_latency_ms": round(self.total_latency_ms, 1),
             "peak_vram_mb": round(self.peak_vram_mb, 1),
             "stage_timings_ms": dict(self.stage_timings_ms),
+            "body_profile": dict(self.body_profile),
             "last_voice_transcript": self.last_voice_transcript,
             "last_voice_action": self.last_voice_action,
             "updated_at": self.updated_at,
@@ -90,7 +98,7 @@ class SessionManager:
 
     def __init__(self, default_top_id: str | None = "HDM_W01") -> None:
         self._lock = threading.RLock()
-        self._state = SessionState(top_id=default_top_id)
+        self._state = SessionState(top_id=default_top_id, last_selected_id=default_top_id)
         self._version: int = 1
 
     @property
@@ -137,6 +145,9 @@ class SessionManager:
         total_latency_ms: float,
         peak_vram_mb: float,
         stage_timings_ms: dict[str, float],
+        body_profile: dict[str, Any] | None = None,
+        ai_available: bool | None = None,
+        ai_error: str | None = None,
     ) -> dict[str, Any]:
         with self._lock:
             self._state.person_detected = person_detected
@@ -147,8 +158,14 @@ class SessionManager:
             self._state.total_latency_ms = total_latency_ms
             self._state.peak_vram_mb = peak_vram_mb
             self._state.stage_timings_ms = dict(stage_timings_ms)
+            if body_profile:
+                self._state.body_profile = dict(body_profile)
+            if ai_available is not None:
+                self._state.ai_available = bool(ai_available)
+            if ai_error is not None or ai_available is True:
+                self._state.ai_error = ai_error
             self._state.updated_at = time.time()
             return self.snapshot()
 
     def reset_outfit(self) -> dict[str, Any]:
-        return self.update(top_id=None, bottom_id=None)
+        return self.update(top_id=None, bottom_id=None, last_selected_id=None)

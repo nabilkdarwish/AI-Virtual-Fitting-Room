@@ -6,6 +6,7 @@ import json
 import sys
 from pathlib import Path
 
+import numpy as np
 import streamlit as st
 
 _FRONTEND_DIR = Path(__file__).resolve().parents[1]
@@ -138,7 +139,7 @@ def render_live_mirror_view(
 
                     if backend_result is not None and "output_rgb" in backend_result:
                         out_rgb = backend_result["output_rgb"]
-                        st.image(out_rgb, width="stretch", alt="Live virtual fitting mirror")
+                        st.image(out_rgb, width="stretch")
                         mode_tag = str(backend_result.get("mode_used", "fast_warp")).replace(
                             "fast_warp_", ""
                         ).upper()
@@ -148,16 +149,12 @@ def render_live_mirror_view(
                             f"{backend_result.get('timings_ms', {}).get('total_ms', 0):.0f} ms · "
                             f"{mode_tag} · {backend_result.get('alignment_status', 'UNKNOWN')}",
                         )
-                    elif garment_id:
-                        preview_rgb = snap.frame_bgr[:, :, ::-1][:, ::-1, :]
-                        st.image(
-                            preview_rgb,
-                            width="stretch",
-                            alt="Live camera preview while fitting is processing",
-                        )
+                    elif backend_result is not None and backend_result.get("busy"):
+                        preview_rgb = np.ascontiguousarray(snap.frame_bgr[:, ::-1, ::-1])
+                        st.image(preview_rgb, width="stretch")
                         render_telemetry_strip(
                             active_garment.label,
-                            "Waiting for backend fitting result",
+                            "Processing backend fitting frame...",
                         )
                     else:
                         try:
@@ -176,14 +173,14 @@ def render_live_mirror_view(
 
                         if st.session_state.live_show_pose and pose_vis is not None:
                             m_col, p_col = st.columns(2, gap="small")
-                            m_col.image(out_rgb, width="stretch", alt="Live virtual fitting mirror")
+                            m_col.image(out_rgb, width="stretch")
                             p_col.image(
                                 pose_vis,
                                 caption="Live Body Tracking",
                                 width="stretch",
                             )
                         else:
-                            st.image(out_rgb, width="stretch", alt="Live virtual fitting mirror")
+                            st.image(out_rgb, width="stretch")
 
                         if res is not None:
                             mode_tag = res.mode_used.replace("fast_warp_", "").upper()

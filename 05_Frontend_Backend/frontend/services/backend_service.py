@@ -127,8 +127,10 @@ class BackendClient:
                     "enable_body_shading": enable_body_shading,
                     "mirror_flip": mirror_flip,
                 },
-                timeout=max(self.timeout, 2.5),
+                timeout=max(self.timeout, 3.0),
             )
+            if response.status_code == 429:
+                return {"busy": True}
             response.raise_for_status()
             result = response.json()
             output = result.get("output_image")
@@ -140,5 +142,7 @@ class BackendClient:
                 except (binascii.Error, UnidentifiedImageError, OSError, ValueError):
                     return None
             return result
+        except requests.Timeout:
+            return {"busy": True}
         except requests.RequestException:
             return None

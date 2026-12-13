@@ -6,6 +6,7 @@ import base64
 import binascii
 import io
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -56,7 +57,7 @@ def encode_png(image: np.ndarray) -> str:
 
 def encode_jpeg(image: np.ndarray, quality: int = 82) -> str:
     with io.BytesIO() as output:
-        Image.fromarray(image).save(output, format="JPEG", quality=quality, optimize=True)
+        Image.fromarray(image).save(output, format="JPEG", quality=quality)
         return base64.b64encode(output.getvalue()).decode("ascii")
 
 
@@ -223,15 +224,15 @@ def create_router(
                 enable_body_shading=bool(payload.get("enable_body_shading", True)),
             ).validate()
             person_rgb = decode_base64_image(person_value)
-            engine = get_tryon_engine()
             result = await run_in_threadpool(
-                engine.process_frame,
-                frame=person_rgb,
-                garment=garment_source,
-                clothing_type=str(payload.get("clothing_type") or "Tops"),
-                is_live_video=False,
-                return_intermediates=False,
-                config=config,
+                lambda: get_tryon_engine().process_frame(
+                    frame=person_rgb,
+                    garment=garment_source,
+                    clothing_type=str(payload.get("clothing_type") or "Tops"),
+                    is_live_video=False,
+                    return_intermediates=False,
+                    config=config,
+                )
             )
         except (ValueError, TypeError, OSError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -266,54 +267,54 @@ def create_router(
                 detail="A live frame is already being processed",
             )
 
-        selected_id = garment_id
-        if session_id:
-            session = sessions.get(session_id)
-            if session and session.get("selected_garment_id"):
-                selected_id = str(session["selected_garment_id"])
-        if not selected_id:
-            live_processing_lock.release()
-            raise HTTPException(status_code=400, detail="garment_id is required")
-
-        item = catalog.get_by_id(selected_id)
-        if item is None:
-            live_processing_lock.release()
-            raise HTTPException(status_code=404, detail="Garment not found")
-        garment_source = catalog.resolve_image_path(item)
-        if garment_source is None:
-            live_processing_lock.release()
-            raise HTTPException(status_code=404, detail="Garment image not found")
-
         try:
-            from tryon_config import TryOnConfig
+            selected_id = garment_id
+            if session_id:
+                session = sessions.get(session_id)
+                if session and session.get("selected_garment_id"):
+                    selected_id = str(session["selected_garment_id"])
+            if not selected_id:
+                raise HTTPException(status_code=400, detail="garment_id is required")
 
-            seg_method = payload.get("segmentation_method")
-            config = TryOnConfig(
-                engine_mode="fast_warp",
-                warping_method=str(payload.get("warping_method") or "tps"),
-                blend_mode=str(payload.get("blend_mode") or "feathered"),
-                fit_scale_multiplier=float(payload.get("fit_scale_multiplier") or 1.0),
-                vertical_offset_ratio=float(payload.get("vertical_offset_ratio") or 0.0),
-                enable_lighting_match=bool(payload.get("enable_lighting_match", True)),
-                enable_body_shading=bool(payload.get("enable_body_shading", True)),
-                segmentation_method=str(seg_method) if seg_method else None,
-            ).validate()
-            person_rgb = decode_base64_image(person_value)
-            if bool(payload.get("mirror_flip", True)):
-                person_rgb = np.ascontiguousarray(person_rgb[:, ::-1])
-            engine = get_tryon_engine()
-            result = await run_in_threadpool(
-                engine.process_frame,
-                frame=person_rgb,
-                garment=garment_source,
-                clothing_type=str(payload.get("clothing_type") or item.get("clothing_type") or "Tops"),
-                is_live_video=True,
-                return_intermediates=False,
-                config=config,
-                segmentation_method=config.segmentation_method,
-            )
-        except (ValueError, TypeError, OSError) as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+            item = catalog.get_by_id(selected_id)
+            if item is None:
+                raise HTTPException(status_code=404, detail="Garment not found")
+            garment_source = catalog.resolve_image_path(item)
+            if garment_source is None:
+                raise HTTPException(status_code=404, detail="Garment image not found")
+
+            try:
+                from tryon_config import TryOnConfig
+
+                seg_method = payload.get("segmentation_method")
+                config = TryOnConfig(
+                    engine_mode="fast_warp",
+                    warping_method=str(payload.get("warping_method") or "tps"),
+                    blend_mode=str(payload.get("blend_mode") or "feathered"),
+                    fit_scale_multiplier=float(payload.get("fit_scale_multiplier") or 1.0),
+                    vertical_offset_ratio=float(payload.get("vertical_offset_ratio") or 0.0),
+                    enable_lighting_match=bool(payload.get("enable_lighting_match", True)),
+                    enable_body_shading=bool(payload.get("enable_body_shading", True)),
+                    segmentation_method=str(seg_method) if seg_method else None,
+                ).validate()
+                person_rgb = decode_base64_image(person_value)
+                if bool(payload.get("mirror_flip", True)):
+                    person_rgb = np.ascontiguousarray(person_rgb[:, ::-1])
+                result = await run_in_threadpool(
+                    lambda: get_tryon_engine().process_frame(
+                        frame=person_rgb,
+                        garment=garment_source,
+                        clothing_type=str(
+                            payload.get("clothing_type") or item.get("clothing_type") or "Tops"
+                        ),
+                        is_live_video=True,
+                        return_intermediates=False,
+                        config=config,
+                        segmentation_method=config.segmentation_method,
+                    )
+                )
+            except (ValueError, TypeError, OSError) as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
         finally:
             live_processing_lock.release()
 

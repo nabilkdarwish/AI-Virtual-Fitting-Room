@@ -38,7 +38,12 @@ from ui.components import (  # noqa: E402
     render_selected_garment_card,
     render_topbar,
 )
-from ui.state import ActiveGarment, clear_catalog_selection, init_session_state  # noqa: E402
+from ui.state import (  # noqa: E402
+    ActiveGarment,
+    clear_catalog_selection,
+    init_session_state,
+    invalidate_tryon_caches,
+)
 from ui.styles import ATELIER_CSS  # noqa: E402
 from ui.views import (  # noqa: E402
     render_compare_modes_view,
@@ -104,6 +109,11 @@ with st.sidebar:
             key="custom_garment_uploader",
             label_visibility="collapsed",
         )
+        custom_clothing_type = st.selectbox(
+            "Category",
+            ["Tops", "Outerwear", "Dresses", "Bottoms"],
+            key="custom_garment_clothing_type",
+        )
 
     active_garment = ActiveGarment(
         source=None, key="", clothing_type="Tops", label="", subtitle="", preview_uri=None
@@ -117,10 +127,10 @@ with st.sidebar:
         elif g_arr is not None:
             active_garment = ActiveGarment(
                 source=g_arr,
-                key=f"upload:{g_hash}",
-                clothing_type="Tops",
+                key=f"upload:{g_hash}:{custom_clothing_type}",
+                clothing_type=custom_clothing_type,
                 label=custom_garment_file.name,
-                subtitle="Custom Upload · Tops",
+                subtitle=f"Custom Upload · {custom_clothing_type}",
                 preview_uri=array_to_data_uri(g_arr),
                 is_custom_upload=True,
             )
@@ -152,11 +162,14 @@ with st.sidebar:
         selected_garment_id = str(selected_item.get("product_id") or "")
 
     backend_session_id = st.session_state.get("backend_session_id")
-    if backend_session_id:
-        backend_client.update_session(
+    sync_sig = (str(backend_session_id) if backend_session_id else None, selected_garment_id)
+    if backend_session_id and sync_sig != st.session_state.get("last_synced_session"):
+        updated = backend_client.update_session(
             str(backend_session_id),
             selected_garment_id=selected_garment_id,
         )
+        if updated is not None:
+            st.session_state.last_synced_session = sync_sig
 
     with st.expander("Voice & Text Commands", expanded=False):
         voice_text = st.text_input(
@@ -194,16 +207,48 @@ with st.sidebar:
                     st.session_state.selected_product_id = ids[(index - 1) % len(ids)]
                     st.session_state.confirmed_product_id = st.session_state.selected_product_id
                     st.rerun()
-            if command == "FULLSCREEN" or command == "FULL_MIRROR":
-                backend_client.update_display("fullscreen")
+                elif command == "TRY_OUTFIT":
+                    if current_id not in ids:
+                        st.session_state.selected_product_id = ids[0]
+                        st.session_state.confirmed_product_id = ids[0]
+                    st.rerun()
+                elif command == "CHANGE_COLOR":
+                    current_item = catalog_repo.get_by_id(current_id)
+                    current_color = str(current_item.get("color") or "") if current_item else ""
+                    current_type = str(current_item.get("clothing_type") or "") if current_item else ""
+                    alt_item = next(
+                        (
+                            item
+                            for item in catalog_items
+                            if str(item["product_id"]) != current_id
+                            and (not current_type or str(item.get("clothing_type") or "") == current_type)
+                            and str(item.get("color") or "") != current_color
+                        ),
+                        None,
+                    )
+                    next_id = (
+                        str(alt_item["product_id"])
+                        if alt_item is not None
+                        else ids[(ids.index(current_id) + 1) % len(ids)] if current_id in ids else ids[0]
+                    )
+                    st.session_state.selected_product_id = next_id
+                    st.session_state.confirmed_product_id = next_id
+                    st.rerun()
+            if command in ("FULLSCREEN", "FULL_MIRROR"):
+                target_mode = "full_mirror" if command == "FULL_MIRROR" else "fullscreen"
+                st.session_state.display_mode = target_mode
+                backend_client.update_display(target_mode)
             elif command == "SPLIT_VIEW":
+                st.session_state.display_mode = "split"
                 backend_client.update_display("split")
             elif command == "STOP":
                 camera_service.stop()
                 st.session_state.live_mirror_running = False
                 st.rerun()
             elif command == "START":
-                st.session_state.live_mirror_running = True
+                ok_cam, cam_err = camera_service.start(int(st.session_state.get("camera_index", 0)))
+                st.session_state.live_camera_error = cam_err
+                st.session_state.live_mirror_running = ok_cam
                 st.rerun()
 
     backend_health = backend_client.health()
@@ -271,10 +316,13 @@ with st.sidebar:
             help="Checked: MediaPipe Binary (cool & fast). Unchecked: MediaPipe Multiclass (exact hair/jaw cutout).",
         )
         show_pipeline_stages = st.checkbox("Inspect pipeline stages", value=False)
-        camera_index = st.number_input("Camera index", min_value=0, max_value=4, value=0, step=1)
+        camera_index = st.number_input(
+            "Camera index", min_value=0, max_value=4, value=0, step=1, key="camera_index"
+        )
 
         if st.button("Reload neural weights", width="stretch"):
             ok_reload = tryon_service.reload_neural_weights()
+            invalidate_tryon_caches()
             st.caption("Neural checkpoint loaded." if ok_reload else "Checkpoint not found yet.")
 
         st.markdown("---")
@@ -304,6 +352,7 @@ studio_mode = st.radio(
     ["Live Mirror", "Studio Photo", "Compare Modes", "Model & Analytics"],
     horizontal=True,
     label_visibility="collapsed",
+    key="studio_mode",
 )
 
 if studio_mode != "Live Mirror" and (st.session_state.live_mirror_running or camera_service.is_running):

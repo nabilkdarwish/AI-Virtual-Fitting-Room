@@ -384,7 +384,10 @@ class PoseEstimator(BasePoseDetector):
             )
 
         self._mp = mp
-        self._pose = mp.solutions.pose.Pose(
+        self._pose = self._create_pose()
+
+    def _create_pose(self):
+        return self._mp.solutions.pose.Pose(
             static_image_mode=bool(self.config.static_image_mode),
             model_complexity=int(self.config.model_complexity),
             smooth_landmarks=False,
@@ -393,11 +396,21 @@ class PoseEstimator(BasePoseDetector):
             min_tracking_confidence=float(self.config.min_tracking_confidence),
         )
 
+    def reset_video_state(self) -> None:
+        """Reset MediaPipe internal temporal tracking state for video streams."""
+        if self.config.static_image_mode:
+            return
+        self.close()
+        self._pose = self._create_pose()
+
     def detect(self, rgb_frame: np.ndarray) -> PoseDetectionOutput:
+        if self._pose is None:
+            raise RuntimeError("PoseEstimator is closed.")
         if rgb_frame is None or rgb_frame.ndim != 3 or rgb_frame.shape[2] != 3:
             raise ValueError("rgb_frame must be a valid (H, W, 3) RGB image.")
 
-        results = self._pose.process(rgb_frame)
+        rgb_contiguous = np.ascontiguousarray(rgb_frame, dtype=np.uint8)
+        results = self._pose.process(rgb_contiguous)
         if not results or results.pose_landmarks is None:
             return PoseDetectionOutput(
                 person_detected=False, overall_confidence=0.0, landmarks={}
@@ -409,23 +422,30 @@ class PoseEstimator(BasePoseDetector):
             if idx >= len(raw_lms):
                 continue
             lm = raw_lms[idx]
-            vis = clamp01(float(getattr(lm, "visibility", 1.0)))
+            raw_x = float(lm.x)
+            raw_y = float(lm.y)
+            in_frame = (0.01 <= raw_x <= 0.99) and (0.01 <= raw_y <= 0.97)
+            vis = clamp01(float(getattr(lm, "visibility", 1.0))) if in_frame else 0.0
             extracted[name] = RawLandmark(
                 index=idx,
                 name=name,
-                x=clamp01(float(lm.x)),
-                y=clamp01(float(lm.y)),
+                x=clamp01(raw_x),
+                y=clamp01(raw_y),
                 z=float(lm.z),
                 confidence=vis,
             )
 
         torso_confs = [
-            extracted[k].confidence for k in CORE_TORSO_LANDMARKS if k in extracted
+            extracted[k].confidence
+            for k in CORE_TORSO_LANDMARKS
+            if k in extracted and extracted[k].confidence > 0.0
         ]
         upper_confs = [
-            extracted[k].confidence for k in UPPER_BODY_LANDMARKS if k in extracted
+            extracted[k].confidence
+            for k in UPPER_BODY_LANDMARKS
+            if k in extracted and extracted[k].confidence > 0.0
         ]
-        all_confs = [lm.confidence for lm in extracted.values()]
+        all_confs = [lm.confidence for lm in extracted.values() if lm.confidence > 0.0]
 
         if torso_confs:
             overall_conf = float(sum(torso_confs) / len(torso_confs))

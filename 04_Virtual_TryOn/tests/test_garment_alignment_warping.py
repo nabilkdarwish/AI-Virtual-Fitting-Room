@@ -218,3 +218,56 @@ def test_end_to_end_handoff_cv_ip_tryon_to_ai_models() -> None:
         assert "waist" in ai_inputs["torso_anchors"]
     finally:
         fp.close()
+
+
+def test_articulated_pose_following_sleeves_pants_and_kids() -> None:
+    """Verify 3-part articulated pose warping for outstretched arms, pants legs, and Boys/Girls HD items."""
+    loader = tryon.GarmentLoader()
+    aligner = tryon.GarmentAligner()
+    warper = tryon.GarmentWarper()
+
+    # 1. Articulated long-sleeve top on wide A-pose / raised arm
+    top = loader.load("HDM_W01")
+    assert {"torso", "left_sleeve", "right_sleeve"}.issubset(top.parts.keys())
+    kp_apose = {
+        "nose": (256.0, 120.0),
+        "left_shoulder": (310.0, 185.0),
+        "right_shoulder": (202.0, 185.0),
+        "left_elbow": (385.0, 255.0),   # wide outstretched arm!
+        "right_elbow": (127.0, 255.0),  # wide outstretched arm!
+        "left_wrist": (425.0, 325.0),
+        "right_wrist": (87.0, 325.0),
+        "left_hip": (292.0, 340.0),
+        "right_hip": (220.0, 340.0),
+    }
+    geom_top = aligner.align(top, kp_apose, target_shape=(512, 512))
+    assert len(geom_top.articulated_parts) == 3
+    warped_top = warper.warp(top, geom_top, mode="tps")
+    # Outstretched left & right elbows MUST be covered by the articulated sleeves!
+    assert warped_top.aligned_garment_mask[255, 385] == 255
+    assert warped_top.aligned_garment_mask[255, 127] == 255
+
+    # 2. Articulated Pants (Men + Boys + Girls) on wide-stance legs
+    kp_full = {
+        **kp_apose,
+        "left_knee": (315.0, 415.0),
+        "right_knee": (197.0, 415.0),
+        "left_ankle": (330.0, 495.0),
+        "right_ankle": (182.0, 495.0),
+    }
+    for gid in ("HDM_B01", "HDB_B01", "HDG_B01"):
+        pants = loader.load(gid)
+        assert pants.clothing_type == "Bottoms"
+        assert {"pelvis", "left_leg", "right_leg"}.issubset(pants.parts.keys())
+        geom_p = aligner.align(pants, kp_full, target_shape=(512, 512))
+        assert len(geom_p.articulated_parts) == 3
+        warped_p = warper.warp(pants, geom_p, mode="tps")
+        # Both wide-stance knees MUST be covered while space between legs stays clean
+        assert warped_p.aligned_garment_mask[415, 315] == 255
+        assert warped_p.aligned_garment_mask[415, 197] == 255
+        assert warped_p.aligned_garment_mask[470, 256] == 0
+
+    # 3. Kids HD Tops exist and decompose cleanly
+    for gid in ("HDB_T01", "HDG_T01"):
+        kid_top = loader.load(gid)
+        assert {"torso", "left_sleeve", "right_sleeve"}.issubset(kid_top.parts.keys())

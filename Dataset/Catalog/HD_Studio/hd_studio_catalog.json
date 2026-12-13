@@ -36,6 +36,78 @@
     "image_path": "Dataset/Catalog/HD_Studio/Men/HDM_W03.png"
   },
   {
+    "product_id": "HDM_B01",
+    "product_name": "Men's Dark Indigo Slim-Fit Denim Jeans",
+    "target_category": "Men",
+    "clothing_type": "Bottoms",
+    "article_type": "Jeans",
+    "sub_category": "Bottomwear",
+    "color": "Dark Indigo",
+    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM_B01.png",
+    "is_hd": true,
+    "dataset_source": "HD_Studio_Winter_Pants_Kids"
+  },
+  {
+    "product_id": "HDM_B02",
+    "product_name": "Men's Charcoal Tailored Cotton Chino Trousers",
+    "target_category": "Men",
+    "clothing_type": "Bottoms",
+    "article_type": "Trousers",
+    "sub_category": "Bottomwear",
+    "color": "Charcoal",
+    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM_B02.png",
+    "is_hd": true,
+    "dataset_source": "HD_Studio_Winter_Pants_Kids"
+  },
+  {
+    "product_id": "HDB_T01",
+    "product_name": "Boys' Royal Blue Winter Long-Sleeve Sweatshirt",
+    "target_category": "Boys",
+    "clothing_type": "Tops",
+    "article_type": "Sweatshirts",
+    "sub_category": "Topwear",
+    "color": "Royal Blue",
+    "image_path": "Dataset/Catalog/HD_Studio/Boys/HDB_T01.png",
+    "is_hd": true,
+    "dataset_source": "HD_Studio_Winter_Pants_Kids"
+  },
+  {
+    "product_id": "HDB_B01",
+    "product_name": "Boys' Classic Navy Straight-Leg Denim Jeans",
+    "target_category": "Boys",
+    "clothing_type": "Bottoms",
+    "article_type": "Jeans",
+    "sub_category": "Bottomwear",
+    "color": "Navy Blue",
+    "image_path": "Dataset/Catalog/HD_Studio/Boys/HDB_B01.png",
+    "is_hd": true,
+    "dataset_source": "HD_Studio_Winter_Pants_Kids"
+  },
+  {
+    "product_id": "HDG_T01",
+    "product_name": "Girls' Lavender Cable-Knit Winter Sweater",
+    "target_category": "Girls",
+    "clothing_type": "Tops",
+    "article_type": "Sweaters",
+    "sub_category": "Topwear",
+    "color": "Lavender",
+    "image_path": "Dataset/Catalog/HD_Studio/Girls/HDG_T01.png",
+    "is_hd": true,
+    "dataset_source": "HD_Studio_Winter_Pants_Kids"
+  },
+  {
+    "product_id": "HDG_B01",
+    "product_name": "Girls' Dark Navy Straight-Leg Winter Trousers",
+    "target_category": "Girls",
+    "clothing_type": "Bottoms",
+    "article_type": "Trousers",
+    "sub_category": "Bottomwear",
+    "color": "Dark Navy",
+    "image_path": "Dataset/Catalog/HD_Studio/Girls/HDG_B01.png",
+    "is_hd": true,
+    "dataset_source": "HD_Studio_Winter_Pants_Kids"
+  },
+  {
     "product_id": "HDM001",
     "product_name": "VITON-HD Studio Piece HDM001",
     "target_category": "Men",

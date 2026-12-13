@@ -255,13 +255,13 @@ def _build_panel(
         cv2.LINE_AA,
     )
 
-    controls = "[N/P] Next/Prev Garment   [C] Webcam/Photo   [M] AI/Naive   [D] GPU/CPU   [S] Save   [Q] Quit"
+    controls = "[N/P] Next/Prev  [G] Category (Tops/Pants/Boys/Girls)  [C] Webcam/Adult/Kids  [M] AI/Naive  [D] GPU/CPU  [S] Save  [Q] Quit"
     cv2.putText(
         footer,
         controls,
-        (12, 22),
+        (10, 22),
         cv2.FONT_HERSHEY_SIMPLEX,
-        0.48,
+        0.43,
         (210, 220, 230),
         1,
         cv2.LINE_AA,
@@ -269,26 +269,64 @@ def _build_panel(
     return cv2.vconcat([header, body_bgr, footer])
 
 
+def _load_demo_collections(prep: Any) -> list[tuple[str, list[Any]]]:
+    """Organize HD Studio + Catalog collections for Men Tops, Men Pants, Boys, and Girls."""
+    all_hd = prep.loader.list_items(hd_only=True)
+    by_id = {g.product_id: g for g in all_hd}
+
+    men_top_ids = ["HDM_W01", "HDM_W02", "HDM_W03", "HDM034", "HDM001", "HDM044", "HDM028"]
+    men_tops = [by_id[i] for i in men_top_ids if i in by_id] + [
+        g for g in all_hd if g.target_category == "Men" and g.clothing_type == "Tops" and g.product_id not in men_top_ids
+    ][:4]
+
+    men_pants = [g for g in all_hd if g.target_category == "Men" and g.clothing_type == "Bottoms"]
+    if not men_pants:
+        men_pants = prep.loader.list_items(target_category="Men", clothing_type="Bottoms", limit=4)
+
+    boys_items = [g for g in all_hd if g.target_category == "Boys"]
+    if not boys_items:
+        boys_items = prep.loader.list_items(target_category="Boys", limit=6)
+
+    girls_items = [g for g in all_hd if g.target_category == "Girls"]
+    if not girls_items:
+        girls_items = prep.loader.list_items(target_category="Girls", limit=6)
+
+    collections = [
+        ("Men Tops", men_tops),
+        ("Men Pants", men_pants),
+        ("Boys (Kids)", boys_items),
+        ("Girls (Kids)", girls_items),
+    ]
+    return [(name, items) for name, items in collections if items]
+
+
+def _find_kids_sample_image() -> np.ndarray | None:
+    """Load full-body child studio sample photo if present in Dataset/Samples/."""
+    cand = PROJECT_ROOT / "Dataset" / "Samples" / "sample_boy_fullbody.jpg"
+    if cand.is_file():
+        return cv2.imread(str(cand))
+    return None
+
+
 def run_interactive_demo(start_with_webcam: bool = True, self_test: bool = False) -> None:
     """Launch the smooth interactive 01_CV -> 02_IP (Async) -> 04_TryOn -> 03_AI_Models viewer."""
     prep = tryon_mod.GarmentPreparationPipeline(config=tryon_mod.TryOnConfig(tps_grid_stride=8))
+    collections = _load_demo_collections(prep)
+    if not collections:
+        collections = [("All", prep.loader.list_items(limit=10))]
 
-    # Start immediately with our Winter Long-Sleeve HD collection (sweatshirt, knit sweater, waffle shirt, jacket)
-    preferred = ["HDM_W01", "HDM_W02", "HDM_W03", "HDM034", "HDM001", "HDM044", "HDM028"]
-    all_hd = prep.loader.list_items(hd_only=True, clothing_type="Tops")
-    by_id = {g.product_id: g for g in all_hd}
-    garments = [by_id[gid] for gid in preferred if gid in by_id]
-    garments.extend([g for g in all_hd if g.product_id not in preferred][:10])
-    if not garments:
-        garments = prep.loader.list_items(clothing_type="Tops", limit=10)
-
+    col_idx = 0
     garment_idx = 0
     use_ai = True
     use_gpu = torch.cuda.is_available()
 
-    studio_bgr = _find_demo_person_image()
+    adult_bgr = _find_demo_person_image()
+    kids_bgr = _find_kids_sample_image()
     cam: CameraManager | None = None
-    use_webcam = False
+    # Source modes: "webcam" -> "adult_photo" -> "kids_photo" (if available)
+    source_modes: list[str] = ["adult_photo"]
+    if kids_bgr is not None:
+        source_modes.append("kids_photo")
 
     if start_with_webcam and not self_test:
         try:
@@ -296,8 +334,8 @@ def run_interactive_demo(start_with_webcam: bool = True, self_test: bool = False
             cam.open()
             ok, test_frame = cam.read_frame()
             if ok and test_frame is not None:
-                use_webcam = True
-                print("[OK] Laptop webcam opened! Async low-lag mode active. Press [N] to switch winter tops.")
+                source_modes.insert(0, "webcam")
+                print("[OK] Laptop webcam opened! Articulated pose-following mode active.")
             else:
                 cam.release()
                 cam = None
@@ -306,9 +344,12 @@ def run_interactive_demo(start_with_webcam: bool = True, self_test: bool = False
             if cam is not None:
                 cam.release()
                 cam = None
+    src_idx = 0
 
     fp_live = FrameProcessor(config=VisionConfig(headless=True, static_image_mode=False, mirror_flip=True))
-    fp_photo = FrameProcessor(config=VisionConfig(headless=True, static_image_mode=True, mirror_flip=False))
+    fp_photo = FrameProcessor(
+        config=VisionConfig(headless=True, static_image_mode=True, mirror_flip=False, smoothing_method="none")
+    )
     ip_worker = _AsyncMaskWorker(target_size=256)
     mask_smoother = _MaskTemporalSmoother(alpha=0.35)
     ip_photo_pipe = ip_mod.ImageProcessingPipeline(config=ip_mod.DEFAULT_CONFIG)
@@ -316,27 +357,34 @@ def run_interactive_demo(start_with_webcam: bool = True, self_test: bool = False
     ai_cpu = ai_mod.TryOnRefinerVTONModel(device="cpu")
 
     win_name = "03_AI_Models - Live Virtual Try-On Demo (Mohamed Alaa)"
-    print(f"[READY] Loaded {len(garments)} garments (Winter Long-Sleeve first: {garments[0].product_name})")
+    print(f"[READY] Loaded collections: {', '.join(f'{n} ({len(it)})' for n, it in collections)}")
 
-    cached_photo_cv = None
-    cached_photo_ip = None
-    smoothed_fps = 15.0
+    photo_cv_cache: dict[str, Any] = {}
+    photo_ip_cache: dict[tuple[str, str], dict[str, Any]] = {}
+    last_live_ctype: str | None = None
+    smoothed_fps = 14.0
     last_loop_t = time.perf_counter()
 
     try:
         while True:
-            cur_garment = garments[garment_idx]
+            col_name, garments = collections[col_idx]
+            cur_garment = garments[garment_idx % len(garments)]
+            cur_src = source_modes[src_idx % len(source_modes)]
+            use_webcam = cur_src == "webcam" and cam is not None
 
-            if use_webcam and cam is not None:
+            if use_webcam:
                 ok, raw_bgr = cam.read_frame()
                 if not ok or raw_bgr is None:
-                    use_webcam = False
+                    src_idx = (src_idx + 1) % len(source_modes)
                     continue
                 cv_res = fp_live.process_frame(raw_bgr)
                 frame_rgb, kp_dict = cv_res.to_handoff_tuple()
-                # Kick async 02_IP multiclass update without blocking live render loop!
-                if ip_worker.get_latest() is None:
+                # Reset masks immediately when switching between Tops and Bottoms
+                if ip_worker.get_latest() is None or last_live_ctype != cur_garment.clothing_type:
+                    mask_smoother = _MaskTemporalSmoother(alpha=0.35)
+                    prep.aligner.reset_temporal_state()
                     ip_worker.run_sync(cv_res, cur_garment.clothing_type)
+                    last_live_ctype = cur_garment.clothing_type
                 else:
                     ip_worker.submit(cv_res, cur_garment.clothing_type)
 
@@ -349,16 +397,19 @@ def run_interactive_demo(start_with_webcam: bool = True, self_test: bool = False
                 )
                 src_label = "Webcam Live"
             else:
-                if cached_photo_cv is None:
-                    cached_photo_cv = fp_photo.process_frame(studio_bgr)
-                    cached_photo_ip = ip_photo_pipe.process_cv_result(
-                        cached_photo_cv,
+                photo_bgr = kids_bgr if (cur_src == "kids_photo" and kids_bgr is not None) else adult_bgr
+                if cur_src not in photo_cv_cache:
+                    photo_cv_cache[cur_src] = fp_photo.process_frame(photo_bgr)
+                cv_res = photo_cv_cache[cur_src]
+                ip_key = (cur_src, cur_garment.clothing_type)
+                if ip_key not in photo_ip_cache:
+                    photo_ip_cache[ip_key] = ip_photo_pipe.process_cv_result(
+                        cv_res,
                         segmentation_method="mediapipe",
-                        catalog_clothing_type="Tops",
+                        catalog_clothing_type=cur_garment.clothing_type,
                     )
-                cv_res = cached_photo_cv
-                ip_out = cached_photo_ip
-                src_label = "Studio Photo"
+                ip_out = photo_ip_cache[ip_key]
+                src_label = "Kids Photo" if cur_src == "kids_photo" else "Adult Photo"
 
             ai_inputs = prep.prepare_for_ai_models(
                 garment=cur_garment,
@@ -394,7 +445,7 @@ def run_interactive_demo(start_with_webcam: bool = True, self_test: bool = False
                 req.person_image,
                 req.agnostic_image,
                 out_rgb,
-                garment_label=f"{cur_garment.product_id} - {cur_garment.product_name[:28]}",
+                garment_label=f"[{col_name}] {cur_garment.product_id} ({cur_garment.clothing_type})",
                 mode_label=mode_label,
                 source_label=src_label,
                 device_label=dev_label,
@@ -417,27 +468,22 @@ def run_interactive_demo(start_with_webcam: bool = True, self_test: bool = False
                 break
             if key in (ord("n"), ord("N"), 83):
                 garment_idx = (garment_idx + 1) % len(garments)
+                prep.aligner.reset_temporal_state()
             elif key in (ord("p"), ord("P"), 81):
                 garment_idx = (garment_idx - 1) % len(garments)
+                prep.aligner.reset_temporal_state()
+            elif key in (ord("g"), ord("G")):
+                col_idx = (col_idx + 1) % len(collections)
+                garment_idx = 0
+                prep.aligner.reset_temporal_state()
             elif key in (ord("m"), ord("M")):
                 use_ai = not use_ai
             elif key in (ord("d"), ord("D")):
                 if torch.cuda.is_available():
                     use_gpu = not use_gpu
             elif key in (ord("c"), ord("C")):
-                if use_webcam:
-                    use_webcam = False
-                else:
-                    if cam is None:
-                        try:
-                            cam = CameraManager(config=VisionConfig(camera_index=0, frame_width=640, frame_height=480))
-                            cam.open()
-                            use_webcam = True
-                        except Exception as exc:
-                            print(f"[INFO] Could not open webcam: {exc}")
-                            cam = None
-                    else:
-                        use_webcam = True
+                src_idx = (src_idx + 1) % len(source_modes)
+                prep.aligner.reset_temporal_state()
             elif key in (ord("s"), ord("S")):
                 out_dir = MODULE_DIR / "experiments"
                 out_dir.mkdir(parents=True, exist_ok=True)

@@ -81,17 +81,25 @@ def _evaluate_tps_grid(
     ctrl_src: np.ndarray,
     regularization: float = 1e-3,
     grid_stride: int = 4,
+    roi: tuple[int, int, int, int] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Compute dense inverse remap grids (map_x, map_y) in float32 using coarse TPS + bilinear upsampling."""
     weights, p_norm, mean, scale = _solve_tps_weights(
         ctrl_dst, ctrl_src, regularization=regularization
     )
-    stride = max(1, int(grid_stride))
-    gh = max(2, int(np.ceil(target_h / stride)) + 1)
-    gw = max(2, int(np.ceil(target_w / stride)) + 1)
+    if roi is not None:
+        rx0, ry0, rx1, ry1 = roi
+    else:
+        rx0, ry0, rx1, ry1 = 0, 0, target_w, target_h
+    rw = max(1, rx1 - rx0)
+    rh = max(1, ry1 - ry0)
 
-    xs = np.linspace(0.0, float(target_w - 1), gw, dtype=np.float64)
-    ys = np.linspace(0.0, float(target_h - 1), gh, dtype=np.float64)
+    stride = max(1, int(grid_stride))
+    gh = max(2, int(np.ceil(rh / stride)) + 1)
+    gw = max(2, int(np.ceil(rw / stride)) + 1)
+
+    xs = np.linspace(float(rx0), float(rx1 - 1), gw, dtype=np.float64)
+    ys = np.linspace(float(ry0), float(ry1 - 1), gh, dtype=np.float64)
     gx, gy = np.meshgrid(xs, ys)
     grid_pts = np.stack([gx.ravel(), gy.ravel()], axis=1)
     q_norm = (grid_pts - mean) / scale
@@ -106,11 +114,11 @@ def _evaluate_tps_grid(
     map_x_coarse = mapped[:, 0].reshape(gh, gw).astype(np.float32)
     map_y_coarse = mapped[:, 1].reshape(gh, gw).astype(np.float32)
 
-    if stride == 1 and (gh, gw) == (target_h, target_w):
+    if stride == 1 and (gh, gw) == (rh, rw):
         return map_x_coarse, map_y_coarse
 
-    map_x = cv2.resize(map_x_coarse, (target_w, target_h), interpolation=cv2.INTER_LINEAR)
-    map_y = cv2.resize(map_y_coarse, (target_w, target_h), interpolation=cv2.INTER_LINEAR)
+    map_x = cv2.resize(map_x_coarse, (rw, rh), interpolation=cv2.INTER_LINEAR)
+    map_y = cv2.resize(map_y_coarse, (rw, rh), interpolation=cv2.INTER_LINEAR)
     return map_x, map_y
 
 
@@ -156,12 +164,57 @@ class GarmentWarper:
         t0 = time.perf_counter()
         active_mode = (mode or self.config.default_warp_mode).strip().lower()
         target_h, target_w = alignment.target_height, alignment.target_width
-        premul = _premultiply_rgba(garment.rgba)
 
         src_pts = alignment.src_points.astype(np.float32)
         dst_pts = alignment.dst_points.astype(np.float32)
 
-        if active_mode == "tps":
+        if active_mode == "tps" and alignment.articulated_parts and garment.parts:
+            warped_premul = np.zeros((target_h, target_w, 4), dtype=np.float32)
+            ordered_parts = sorted(alignment.articulated_parts, key=lambda p: p.z_order)
+            for part_geom in ordered_parts:
+                g_part = garment.parts.get(part_geom.name)
+                if g_part is None:
+                    continue
+                p_dst = part_geom.dst_points.astype(np.float32)
+                p_src = part_geom.src_points.astype(np.float32)
+                # Compute tight ROI around destination limb/torso with generous padding for cuffs & collars
+                span_x = float(p_dst[:, 0].max() - p_dst[:, 0].min())
+                span_y = float(p_dst[:, 1].max() - p_dst[:, 1].min())
+                pad = max(24, int(round(0.38 * max(span_x, span_y))))
+                rx0 = max(0, int(np.floor(p_dst[:, 0].min())) - pad)
+                ry0 = max(0, int(np.floor(p_dst[:, 1].min())) - pad)
+                rx1 = min(target_w, int(np.ceil(p_dst[:, 0].max())) + pad + 1)
+                ry1 = min(target_h, int(np.ceil(p_dst[:, 1].max())) + pad + 1)
+                if rx1 <= rx0 + 2 or ry1 <= ry0 + 2:
+                    continue
+
+                map_x, map_y = _evaluate_tps_grid(
+                    target_h=target_h,
+                    target_w=target_w,
+                    ctrl_dst=p_dst,
+                    ctrl_src=p_src,
+                    regularization=self.config.tps_regularization,
+                    grid_stride=self.config.tps_grid_stride,
+                    roi=(rx0, ry0, rx1, ry1),
+                )
+                part_premul = g_part.premul_rgba
+                if part_premul is None:
+                    part_premul = _premultiply_rgba(g_part.rgba)
+                    g_part.premul_rgba = part_premul
+                roi_warped = cv2.remap(
+                    part_premul,
+                    map_x,
+                    map_y,
+                    interpolation=cv2.INTER_LINEAR,
+                    borderMode=cv2.BORDER_CONSTANT,
+                    borderValue=(0.0, 0.0, 0.0, 0.0),
+                )
+                # Porter-Duff source-over compositing in premultiplied RGBA (seamless joint blend!)
+                dst_slice = warped_premul[ry0:ry1, rx0:rx1]
+                fg_a = np.clip(roi_warped[:, :, 3:4] / 255.0, 0.0, 1.0)
+                warped_premul[ry0:ry1, rx0:rx1] = roi_warped + dst_slice * (1.0 - fg_a)
+        elif active_mode == "tps":
+            premul = _premultiply_rgba(garment.rgba)
             map_x, map_y = _evaluate_tps_grid(
                 target_h=target_h,
                 target_w=target_w,
@@ -179,6 +232,7 @@ class GarmentWarper:
                 borderValue=(0.0, 0.0, 0.0, 0.0),
             )
         elif active_mode == "perspective":
+            premul = _premultiply_rgba(garment.rgba)
             src4 = _select_four_corners(src_pts)
             dst4 = _select_four_corners(dst_pts)
             H_mat = cv2.getPerspectiveTransform(src4, dst4)
@@ -191,6 +245,7 @@ class GarmentWarper:
                 borderValue=(0.0, 0.0, 0.0, 0.0),
             )
         elif active_mode == "affine":
+            premul = _premultiply_rgba(garment.rgba)
             M_mat, _ = cv2.estimateAffinePartial2D(src_pts, dst_pts, method=cv2.LMEDS)
             if M_mat is None:
                 src3 = _select_four_corners(src_pts)[:3]

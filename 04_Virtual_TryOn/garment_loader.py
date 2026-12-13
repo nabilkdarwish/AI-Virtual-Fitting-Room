@@ -60,6 +60,17 @@ class GarmentItem:
 
 
 @dataclass
+class GarmentPart:
+    """Single articulated sub-part of a garment (e.g. torso, left_sleeve, right_sleeve, pelvis, left_leg, right_leg)."""
+
+    name: str
+    rgba: np.ndarray  # uint8 (h, w, 4) soft-feathered sub-part in full garment canvas coords
+    control_points: np.ndarray  # float32 (K, 2) ordered anchor points for TPS warping
+    z_order: int = 0
+    premul_rgba: np.ndarray | None = None  # Cached float32 premultiplied RGBA for fast live TPS remap
+
+
+@dataclass
 class LoadedGarment:
     """Isolated, tightly-cropped RGBA garment with extracted anatomical control points."""
 
@@ -71,6 +82,7 @@ class LoadedGarment:
     control_points: np.ndarray  # float32 (N, 2) ordered mesh control points for warping
     control_labels: list[str]
     metadata: dict[str, Any] = field(default_factory=dict)
+    parts: dict[str, GarmentPart] = field(default_factory=dict)
 
     @property
     def height(self) -> int:
@@ -349,6 +361,250 @@ def extract_garment_anchors(
     return anchors, np.array(pts, dtype=np.float32), labels
 
 
+def _find_horizontal_runs(row_bool: np.ndarray, min_len: int = 6) -> list[tuple[int, int]]:
+    """Return list of contiguous (start_x, end_x) foreground runs along a 1D boolean row."""
+    padded = np.concatenate([[False], row_bool, [False]])
+    starts = np.where(padded[1:] & ~padded[:-1])[0]
+    ends = np.where(~padded[1:] & padded[:-1])[0] - 1
+    return [(int(s), int(e)) for s, e in zip(starts, ends) if (e - s + 1) >= min_len]
+
+
+def _make_part_rgba(rgba: np.ndarray, part_weight_01: np.ndarray) -> np.ndarray:
+    """Multiply garment RGBA alpha by a smooth float32 [0..1] part mask without haloing RGB."""
+    out = rgba.copy()
+    new_alpha = np.clip(rgba[:, :, 3].astype(np.float32) * part_weight_01, 0.0, 255.0).astype(np.uint8)
+    out[:, :, 3] = new_alpha
+    return out
+
+
+def extract_garment_parts(
+    rgba: np.ndarray,
+    clothing_type: str = "Tops",
+    alpha_threshold: int = 20,
+) -> dict[str, GarmentPart]:
+    """Decompose long-sleeve Tops (torso + 2 sleeves) or Bottoms (pelvis + 2 legs) for pose-following warp."""
+    h, w = rgba.shape[:2]
+    alpha_bin = rgba[:, :, 3] >= alpha_threshold
+    ys, xs = np.where(alpha_bin)
+    if len(xs) < 200 or len(ys) < 200:
+        return {}
+
+    x0, x1 = float(xs.min()), float(xs.max())
+    y0, y1 = float(ys.min()), float(ys.max())
+    gw = max(1.0, x1 - x0)
+    gh = max(1.0, y1 - y0)
+    cx = 0.5 * (x0 + x1)
+    min_run = max(5, int(0.04 * gw))
+
+    # --- CASE A: Bottoms (Pants / Jeans / Trousers) -> pelvis + left_leg + right_leg ---
+    if clothing_type == "Bottoms":
+        crotch_y_px: int | None = None
+        crotch_x_val = cx
+        leg_rows: list[tuple[int, tuple[int, int], tuple[int, int]]] = []
+
+        y_scan_start = int(round(y0 + 0.20 * gh))
+        y_scan_end = int(round(y0 + 0.96 * gh))
+        for yi in range(y_scan_start, min(h, y_scan_end), 2):
+            runs = _find_horizontal_runs(alpha_bin[yi], min_len=min_run)
+            if len(runs) >= 2:
+                # Pick the two outermost runs (left leg, right leg)
+                l_run, r_run = runs[0], runs[-1]
+                if l_run[1] < r_run[0]:
+                    if crotch_y_px is None:
+                        crotch_y_px = yi
+                        crotch_x_val = 0.5 * (l_run[1] + r_run[0])
+                    leg_rows.append((yi, l_run, r_run))
+
+        if crotch_y_px is None or len(leg_rows) < 6:
+            return {}
+
+        # Refine crotch_x from upper leg gap
+        upper_gaps = [0.5 * (lr[1] + rr[0]) for _, lr, rr in leg_rows[: min(8, len(leg_rows))]]
+        crotch_x = float(np.median(upper_gaps))
+        crotch_y = float(crotch_y_px)
+
+        def _leg_span_at(frac: float, side: str) -> tuple[float, float, float]:
+            target_y = y0 + frac * gh
+            nearest = min(leg_rows, key=lambda r: abs(r[0] - target_y))
+            yi, lr, rr = nearest
+            if side == "left":
+                return float(lr[0]), float(lr[1]), float(yi)  # outer, inner, y
+            return float(rr[1]), float(rr[0]), float(yi)  # outer, inner, y
+
+        # Pelvis mask (top down to crotch + 9% overlap)
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        overlap_y = max(8.0, 0.08 * gh)
+        pelvis_w = np.clip((crotch_y + overlap_y - yy) / max(6.0, 0.06 * gh), 0.0, 1.0)
+
+        # Left & Right leg masks (start smoothly above crotch so hips never crack when stepping wide)
+        leg_top_fade = np.clip((yy - (crotch_y - overlap_y)) / max(6.0, 0.07 * gh), 0.0, 1.0)
+        left_side = np.clip((crotch_x + 3.0 - xx) / 4.0, 0.0, 1.0)
+        right_side = np.clip((xx - (crotch_x - 3.0)) / 4.0, 0.0, 1.0)
+        left_leg_w = leg_top_fade * left_side
+        right_leg_w = leg_top_fade * right_side
+
+        # Pelvis 6-pt mesh: waist (3) + hip/crotch (3)
+        w_lx, w_rx, w_y = _row_span(alpha_bin.astype(np.uint8) * 255, 0.05, x0, x1)
+        h_lx, h_rx, _ = _row_span(alpha_bin.astype(np.uint8) * 255, max(0.24, (crotch_y - y0) / gh), x0, x1)
+        pelvis_pts = np.array(
+            [
+                [w_lx, w_y],
+                [0.5 * (w_lx + w_rx), w_y],
+                [w_rx, w_y],
+                [h_lx, crotch_y],
+                [crotch_x, crotch_y],
+                [h_rx, crotch_y],
+            ],
+            dtype=np.float32,
+        )
+
+        # Left & Right leg 6-pt bone meshes: upper thigh (2) -> knee (2) -> ankle hem (2)
+        parts: dict[str, GarmentPart] = {
+            "pelvis": GarmentPart(
+                name="pelvis",
+                rgba=_make_part_rgba(rgba, pelvis_w),
+                control_points=pelvis_pts,
+                z_order=1,
+            )
+        }
+        crotch_frac = (crotch_y - y0) / gh
+        knee_frac = min(0.80, crotch_frac + 0.50 * (0.96 - crotch_frac))
+        for side, w_mask, h_outer in (
+            ("left", left_leg_w, h_lx),
+            ("right", right_leg_w, h_rx),
+        ):
+            kn_out, kn_in, kn_y = _leg_span_at(knee_frac, side)
+            an_out, an_in, an_y = _leg_span_at(0.95, side)
+            leg_pts = np.array(
+                [
+                    [h_outer, crotch_y],
+                    [crotch_x, crotch_y],
+                    [kn_out, kn_y],
+                    [kn_in, kn_y],
+                    [an_out, an_y],
+                    [an_in, an_y],
+                ],
+                dtype=np.float32,
+            )
+            parts[f"{side}_leg"] = GarmentPart(
+                name=f"{side}_leg",
+                rgba=_make_part_rgba(rgba, w_mask),
+                control_points=leg_pts,
+                z_order=0,
+            )
+        return parts
+
+    # --- CASE B: Long-Sleeve Tops / Outerwear -> torso + left_sleeve + right_sleeve ---
+    if clothing_type in ("Tops", "Outerwear", "Other"):
+        tri_rows: list[tuple[int, tuple[int, int], tuple[int, int], tuple[int, int]]] = []
+        for frac in (0.76, 0.80, 0.84, 0.88, 0.91, 0.93, 0.95):
+            yi = int(np.clip(round(y0 + frac * gh), 0, h - 1))
+            runs = _find_horizontal_runs(alpha_bin[yi], min_len=min_run)
+            if len(runs) >= 3:
+                # Pick left-most sleeve, center torso (containing cx), right-most sleeve
+                mid_candidates = [r for r in runs if r[0] <= cx <= r[1]]
+                if mid_candidates:
+                    mid = mid_candidates[0]
+                    left_r = runs[0]
+                    right_r = runs[-1]
+                    if left_r[1] < mid[0] and right_r[0] > mid[1]:
+                        tri_rows.append((yi, left_r, mid, right_r))
+
+        if len(tri_rows) < 2:
+            return {}
+
+        tx_l = float(np.median([m[0] for _, _, m, _ in tri_rows]))
+        tx_r = float(np.median([m[1] for _, _, m, _ in tri_rows]))
+        torso_w = max(16.0, tx_r - tx_l)
+        torso_cx = 0.5 * (tx_l + tx_r)
+        y_armpit = y0 + 0.34 * gh
+
+        # Measure sleeve geometry at shoulder (0.16), elbow (0.55), wrist cuff (bottom tri_row)
+        a_u8 = alpha_bin.astype(np.uint8) * 255
+        sh_lx, sh_rx, y_sh = _row_span(a_u8, 0.16, x0, x1)
+        el_lx, el_rx, y_el = _row_span(a_u8, 0.55, x0, x1)
+        wr_y_i, l_wr_run, _, r_wr_run = tri_rows[-1]
+        y_wr = float(wr_y_i)
+
+        # Build clean angled shoulder-cap seam:
+        # Below y_armpit: vertical cut along x = tx_l (left) and x = tx_r (right)
+        # Above y_armpit: smooth diagonal seam from armpit up toward shoulder cap so rotating sleeves NEVER crack!
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        above_t = np.clip((y_armpit - yy) / max(10.0, y_armpit - y0), 0.0, 1.0)
+
+        # Torso mask: straight walls [tx_l..tx_r] below armpit, gently widening slightly at top shoulder cap
+        t_left_edge = tx_l - above_t * (0.10 * torso_w)
+        t_right_edge = tx_r + above_t * (0.10 * torso_w)
+        feather_px = max(5.0, 0.025 * torso_w)
+        torso_w_mask = np.clip((xx - (t_left_edge - feather_px)) / (2.0 * feather_px), 0.0, 1.0) * np.clip(
+            ((t_right_edge + feather_px) - xx) / (2.0 * feather_px), 0.0, 1.0
+        )
+
+        # Left sleeve mask: x <= tx_l below armpit, extending smoothly INWARD over shoulder joint above armpit
+        ls_cut_x = tx_l + above_t * (0.20 * torso_w)
+        ls_w_mask = np.clip((ls_cut_x + feather_px - xx) / (2.0 * feather_px), 0.0, 1.0)
+
+        # Right sleeve mask: x >= tx_r below armpit, extending smoothly INWARD over shoulder joint above armpit
+        rs_cut_x = tx_r - above_t * (0.20 * torso_w)
+        rs_w_mask = np.clip((xx - (rs_cut_x - feather_px)) / (2.0 * feather_px), 0.0, 1.0)
+
+        # Torso 12-pt mesh (4 rows x 3 cols strictly on the inner torso!)
+        torso_pts: list[list[float]] = []
+        for frac, pad_scale in ((0.14, 0.08), (0.38, 0.0), (0.70, 0.0), (0.96, 0.0)):
+            yi = y0 + frac * gh
+            lx_i = tx_l - pad_scale * torso_w
+            rx_i = tx_r + pad_scale * torso_w
+            torso_pts.extend([[lx_i, yi], [torso_cx, yi], [rx_i, yi]])
+
+        # Left sleeve 6-pt bone mesh: shoulder_cap (2) -> elbow (2) -> wrist cuff (2)
+        ls_pts = np.array(
+            [
+                [sh_lx, y_sh],
+                [tx_l + 0.06 * torso_w, y_armpit],
+                [el_lx, y_el],
+                [tx_l, y_el],
+                [float(l_wr_run[0]), y_wr],
+                [float(l_wr_run[1]), y_wr],
+            ],
+            dtype=np.float32,
+        )
+        # Right sleeve 6-pt bone mesh: shoulder_cap (2) -> elbow (2) -> wrist cuff (2)
+        rs_pts = np.array(
+            [
+                [sh_rx, y_sh],
+                [tx_r - 0.06 * torso_w, y_armpit],
+                [el_rx, y_el],
+                [tx_r, y_el],
+                [float(r_wr_run[1]), y_wr],
+                [float(r_wr_run[0]), y_wr],
+            ],
+            dtype=np.float32,
+        )
+
+        return {
+            "torso": GarmentPart(
+                name="torso",
+                rgba=_make_part_rgba(rgba, torso_w_mask),
+                control_points=np.array(torso_pts, dtype=np.float32),
+                z_order=1,
+            ),
+            "left_sleeve": GarmentPart(
+                name="left_sleeve",
+                rgba=_make_part_rgba(rgba, ls_w_mask),
+                control_points=ls_pts,
+                z_order=0,
+            ),
+            "right_sleeve": GarmentPart(
+                name="right_sleeve",
+                rgba=_make_part_rgba(rgba, rs_w_mask),
+                control_points=rs_pts,
+                z_order=0,
+            ),
+        }
+
+    return {}
+
+
 class GarmentLoader:
     """Loads, filters, isolates, and caches garments from Dataset/Catalog or arbitrary image inputs."""
 
@@ -500,6 +756,11 @@ class GarmentLoader:
             clothing_type=norm_type,
             alpha_threshold=self.config.alpha_threshold,
         )
+        parts = extract_garment_parts(
+            cropped,
+            clothing_type=norm_type,
+            alpha_threshold=self.config.alpha_threshold,
+        )
         return LoadedGarment(
             rgba=cropped,
             rgb=rgb,
@@ -509,6 +770,7 @@ class GarmentLoader:
             control_points=ctrl_pts,
             control_labels=ctrl_labels,
             metadata=dict(metadata or {}),
+            parts=parts,
         )
 
     def load_from_path(

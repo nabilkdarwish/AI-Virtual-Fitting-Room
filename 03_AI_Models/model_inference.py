@@ -116,26 +116,38 @@ def _apply_worn_collar_and_contact_shadow(
     torso_anchors: dict[str, Any],
     keypoints_resized: dict[str, tuple[float, float]],
     preserve_mask: np.ndarray | None,
+    clothing_type: str = "Tops",
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Carve natural U-shaped throat opening so the collar wraps AROUND the neck with 3D contact shadow."""
+    """Carve natural U-shaped throat opening for Tops (adults & kids) or waistband shadow for Bottoms."""
     h, w = tryon_rgb.shape[:2]
     out = tryon_rgb.astype(np.float32)
     alpha = effective_alpha.copy()
 
+    if clothing_type == "Bottoms":
+        # For pants/jeans/trousers: cast a subtle top-waistband shadow beneath the shirt hem (no neck cutout!)
+        cloth_bin = (alpha >= 0.45).astype(np.uint8)
+        if np.any(cloth_bin):
+            shifted_down = np.zeros_like(cloth_bin)
+            shifted_down[4:, :] = cloth_bin[:-4, :]
+            top_rim = np.clip(cloth_bin.astype(np.float32) - shifted_down.astype(np.float32), 0.0, 1.0)
+            waist_shadow = cv2.GaussianBlur(top_rim, (9, 9), 1.8) * alpha
+            out *= (1.0 - 0.22 * waist_shadow[:, :, None])
+        return np.clip(out, 0.0, 255.0).astype(np.uint8), alpha.astype(np.float32)
+
     sh_center = torso_anchors.get("shoulder_center")
     sw = float(torso_anchors.get("shoulder_width_px", 0.0))
-    if sh_center is not None and sw >= 24.0:
+    if sh_center is not None and sw >= 16.0:
         cx = int(round(float(sh_center[0])))
         sh_y = float(sh_center[1])
         nose = keypoints_resized.get("nose")
-        # Estimate natural chin-to-collarbone throat curve
+        # Estimate natural chin-to-collarbone throat curve (proportionally scaled for both kids & adults)
         if nose is not None:
-            chin_y = float(nose[1]) + 0.44 * max(12.0, sh_y - float(nose[1]))
+            chin_y = float(nose[1]) + 0.44 * max(10.0, sh_y - float(nose[1]))
         else:
             chin_y = sh_y - 0.34 * sw
-        collar_bottom_y = sh_y - 0.12 * sw
-        neck_rx = max(10, int(round(0.20 * sw)))
-        neck_ry = max(8, int(round(max(8.0, collar_bottom_y - chin_y))))
+        collar_bottom_y = sh_y - 0.14 * sw
+        neck_rx = max(6, int(round(0.20 * sw)))
+        neck_ry = max(5, int(round(max(5.0, collar_bottom_y - chin_y))))
 
         # 1. Smooth U-shaped neck cutout so the person's real neck/jaw sits IN FRONT of the back collar
         neck_cut = np.zeros((h, w), dtype=np.float32)
@@ -151,9 +163,10 @@ def _apply_worn_collar_and_contact_shadow(
         )
         # Keep cutout strictly inside the upper neckline region where skin/neck belongs
         if preserve_mask is not None and np.any(preserve_mask >= 128):
+            dil_k = max(9, min(17, int(round(0.18 * sw)) | 1))
             pr_near = cv2.dilate(
                 (preserve_mask >= 128).astype(np.uint8),
-                cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (17, 17)),
+                cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (dil_k, dil_k)),
             ).astype(np.float32)
             neck_cut = neck_cut * pr_near
         neck_cut_soft = cv2.GaussianBlur(neck_cut, (7, 7), 1.6)
@@ -163,7 +176,7 @@ def _apply_worn_collar_and_contact_shadow(
         neck_3 = neck_cut_soft[:, :, None]
         out = out * (1.0 - neck_3) + person_rgb.astype(np.float32) * neck_3
 
-        # 2. Subtle 3D collar-rim contact shadow along the curved collar edge (~16% darkening, 4px soft)
+        # 2. Subtle 3D collar-rim contact shadow along the curved collar edge
         rim_outer = cv2.dilate(
             (neck_cut >= 0.4).astype(np.uint8),
             cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)),
@@ -390,12 +403,86 @@ class TryOnRefinerVTONModel(BaseVTONModel):
                 )
                 edit_zone = edit_zone * pe_exp
 
+        clothing_type = str(request.garment_metadata.get("clothing_type", "Tops") or "Tops")
+
         if float(pr_f.max()) > 0.05:
             pr_u8 = (pr_f >= 0.5).astype(np.uint8) * 255
+            # Allow long sleeves to cleanly cover bare forearms (e.g. trying a winter sweater over a t-shirt)
+            # while unconditionally preserving head/face/hair/neck, hands/palms, and shoes/lower-legs!
+            sh_c = request.torso_anchors.get("shoulder_center")
+            sw_px = float(request.torso_anchors.get("shoulder_width_px", 0.0))
+            if clothing_type != "Bottoms" and sh_c is not None and sw_px >= 16.0:
+                keep_pr = np.zeros((h, w), dtype=np.uint8)
+                # 1. Head / face / hair / upper neck strictly above collarbone
+                head_y_max = int(np.clip(round(float(sh_c[1]) - 0.08 * sw_px), 0, h))
+                keep_pr[:head_y_max, :] = 255
+                # 2. Protect palms & fingers strictly beyond wrists (never erasing sleeves on bare forearms)
+                hand_r = max(6, int(round(0.18 * sw_px)))
+                kp_r = request.keypoints_resized or {}
+                for side in ("left", "right"):
+                    wr = kp_r.get(f"{side}_wrist")
+                    el = kp_r.get(f"{side}_elbow")
+                    if wr is not None:
+                        hx, hy = float(wr[0]), float(wr[1])
+                        if el is not None:
+                            vx, vy = hx - float(el[0]), hy - float(el[1])
+                            vlen = max(1e-3, float(np.hypot(vx, vy)))
+                            hx += (vx / vlen) * (0.55 * hand_r)
+                            hy += (vy / vlen) * (0.55 * hand_r)
+                        cv2.circle(keep_pr, (int(round(hx)), int(round(hy))), hand_r, 255, thickness=-1)
+                pr_u8 = cv2.bitwise_and(pr_u8, keep_pr)
+            elif clothing_type == "Bottoms":
+                # Keep face, hands, and shoes/feet protected while letting full-length pants cover bare shins
+                hip_c = request.torso_anchors.get("hip_center")
+                kp_r = request.keypoints_resized or {}
+                if hip_c is not None and sw_px >= 16.0:
+                    keep_pr = np.zeros((h, w), dtype=np.uint8)
+                    # Above hips (upper body / hands / face)
+                    keep_pr[: int(np.clip(round(float(hip_c[1]) + 0.05 * sw_px), 0, h)), :] = 255
+                    # Protect palms/hands hanging alongside thighs
+                    hand_r = max(6, int(round(0.20 * sw_px)))
+                    for side in ("left", "right"):
+                        wr = kp_r.get(f"{side}_wrist")
+                        el = kp_r.get(f"{side}_elbow")
+                        if wr is not None:
+                            hx, hy = float(wr[0]), float(wr[1])
+                            if el is not None:
+                                vx, vy = hx - float(el[0]), hy - float(el[1])
+                                vlen = max(1e-3, float(np.hypot(vx, vy)))
+                                hx += (vx / vlen) * (0.45 * hand_r)
+                                hy += (vy / vlen) * (0.45 * hand_r)
+                            cv2.circle(keep_pr, (int(round(hx)), int(round(hy))), hand_r, 255, thickness=-1)
+                    # Protect shoes/feet below ankles
+                    ankles = [kp_r[k][1] for k in ("left_ankle", "right_ankle") if k in kp_r]
+                    if ankles:
+                        shoe_y = int(np.clip(round(min(ankles) - 0.04 * sw_px), 0, h))
+                        keep_pr[shoe_y:, :] = 255
+                    pr_u8 = cv2.bitwise_and(pr_u8, keep_pr)
+
             k_pr = max(3, min(3, int(self.config.preserve_mask_dilate_px)) | 1)
             pr_u8 = cv2.dilate(pr_u8, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_pr, k_pr)))
             pr_soft = cv2.GaussianBlur(pr_u8.astype(np.float32) / 255.0, (5, 5), 1.0)
             edit_zone = edit_zone * (1.0 - pr_soft)
+
+        # For Bottoms (pants/jeans), keep waistband cleanly below the shirt hem (bounded safely around hip_y)
+        if clothing_type == "Bottoms" and request.clothing_mask is not None:
+            cm_ys = np.where(request.clothing_mask >= 128)[0]
+            if len(cm_ys) >= 40:
+                waist_cut = max(0, int(np.percentile(cm_ys, 2)) - 4)
+                hip_c = request.torso_anchors.get("hip_center")
+                th_px = float(request.torso_anchors.get("torso_height_px", 0.0))
+                if hip_c is not None and th_px > 20.0:
+                    lo_b = int(round(float(hip_c[1]) - 0.22 * th_px))
+                    hi_b = int(round(float(hip_c[1]) + 0.26 * th_px))
+                    waist_cut = int(np.clip(waist_cut, max(0, lo_b), max(0, hi_b)))
+                if waist_cut > 4:
+                    fade = np.ones((h, 1), dtype=np.float32)
+                    fade[: max(0, waist_cut - 3), 0] = 0.0
+                    band_end = min(h, waist_cut + 3)
+                    band_start = max(0, waist_cut - 3)
+                    if band_end > band_start:
+                        fade[band_start:band_end, 0] = np.linspace(0.0, 1.0, band_end - band_start, dtype=np.float32)
+                    edit_zone = edit_zone * fade
 
         # Feather gently without ever expanding beyond the true garment alpha footprint (zero halo!)
         effective_alpha = np.minimum(
@@ -415,6 +502,7 @@ class TryOnRefinerVTONModel(BaseVTONModel):
             torso_anchors=request.torso_anchors,
             keypoints_resized=request.keypoints_resized,
             preserve_mask=request.preserve_mask,
+            clothing_type=clothing_type,
         )
 
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)

@@ -17,8 +17,18 @@ except ImportError:
 
 
 @dataclass
+class ArticulatedPartGeometry:
+    """Target pose-following warp correspondence for a single garment sub-part (torso/sleeve/pelvis/leg)."""
+
+    name: str
+    src_points: np.ndarray  # float32 (K, 2) in garment RGBA space
+    dst_points: np.ndarray  # float32 (K, 2) in target frame (H, W) space
+    z_order: int = 0
+
+
+@dataclass
 class AlignmentGeometry:
-    """Computed target body geometry and 12-point garment-to-body warp correspondence."""
+    """Computed target body geometry and garment-to-body warp correspondence."""
 
     target_height: int
     target_width: int
@@ -37,6 +47,7 @@ class AlignmentGeometry:
     valid: bool = True
     notes: str = ""
     extra: dict[str, Any] = field(default_factory=dict)
+    articulated_parts: list[ArticulatedPartGeometry] = field(default_factory=list)
 
 
 def _extract_xy(val: Any, width: int, height: int, normalized: bool) -> tuple[float, float] | None:
@@ -221,19 +232,20 @@ class TemporalAlignmentSmoother:
 
     def __init__(self, alpha: float = 0.55) -> None:
         self.alpha = float(np.clip(alpha, 0.05, 1.0))
-        self._prev_dst: np.ndarray | None = None
+        self._prev_by_key: dict[str, np.ndarray] = {}
 
     def reset(self) -> None:
-        self._prev_dst = None
+        self._prev_by_key.clear()
 
-    def smooth(self, dst_points: np.ndarray) -> np.ndarray:
+    def smooth(self, dst_points: np.ndarray, key: str = "main") -> np.ndarray:
         cur = dst_points.astype(np.float32)
-        if self._prev_dst is None or self._prev_dst.shape != cur.shape or self.alpha >= 0.999:
-            self._prev_dst = cur.copy()
-            return self._prev_dst.copy()
+        prev = self._prev_by_key.get(key)
+        if prev is None or prev.shape != cur.shape or self.alpha >= 0.999:
+            self._prev_by_key[key] = cur.copy()
+            return self._prev_by_key[key].copy()
 
         # Measure per-frame displacement in pixels: kill sub-2px webcam tremor, stay snappy on real movement
-        disp = float(np.mean(np.linalg.norm(cur - self._prev_dst, axis=1)))
+        disp = float(np.mean(np.linalg.norm(cur - prev, axis=1)))
         if disp < 1.8:
             eff_alpha = min(0.10, self.alpha * 0.20)
         elif disp < 9.0:
@@ -242,9 +254,9 @@ class TemporalAlignmentSmoother:
         else:
             eff_alpha = min(0.70, max(self.alpha, 0.55))
 
-        blended = eff_alpha * cur + (1.0 - eff_alpha) * self._prev_dst
-        self._prev_dst = blended.astype(np.float32)
-        return self._prev_dst.copy()
+        blended = eff_alpha * cur + (1.0 - eff_alpha) * prev
+        self._prev_by_key[key] = blended.astype(np.float32)
+        return self._prev_by_key[key].copy()
 
 
 class GarmentAligner:
@@ -395,7 +407,29 @@ class GarmentAligner:
         )
 
         if apply_temporal_smoothing:
-            dst_pts = self._smoother.smooth(dst_pts)
+            dst_pts = self._smoother.smooth(dst_pts, key="main")
+
+        articulated_parts = self._build_articulated_parts(
+            garment=garment,
+            ctype=ctype,
+            sh_l=sh_l,
+            sh_r=sh_r,
+            sh_center=np.array(sh_center, dtype=np.float32),
+            hip_l=hip_l,
+            hip_r=hip_r,
+            hip_center=np.array(hip_center, dtype=np.float32),
+            u_right=u_right,
+            v_down=v_down,
+            sw=sw,
+            hw=hw,
+            torso_h=torso_h,
+            kp=kp,
+            mask_y_top=None if apply_temporal_smoothing else mask_y_top,
+            mask_y_bottom=None if apply_temporal_smoothing else mask_y_bottom,
+        )
+        if apply_temporal_smoothing and articulated_parts:
+            for part in articulated_parts:
+                part.dst_points = self._smoother.smooth(part.dst_points, key=f"part_{part.name}")
 
         # Canonical normalized keypoints [0..1]
         inv_w = 1.0 / float(max(1, target_w))
@@ -409,10 +443,15 @@ class GarmentAligner:
             k: (round(v[0] * inv_w, 6), round(v[1] * inv_h, 6)) for k, v in kp_enriched.items()
         }
 
-        x1 = int(np.clip(math.floor(float(dst_pts[:, 0].min())), 0, target_w - 1))
-        y1 = int(np.clip(math.floor(float(dst_pts[:, 1].min())), 0, target_h - 1))
-        x2 = int(np.clip(math.ceil(float(dst_pts[:, 0].max())), 0, target_w - 1))
-        y2 = int(np.clip(math.ceil(float(dst_pts[:, 1].max())), 0, target_h - 1))
+        all_dst = (
+            np.vstack([dst_pts] + [p.dst_points for p in articulated_parts])
+            if articulated_parts
+            else dst_pts
+        )
+        x1 = int(np.clip(math.floor(float(all_dst[:, 0].min())), 0, target_w - 1))
+        y1 = int(np.clip(math.floor(float(all_dst[:, 1].min())), 0, target_h - 1))
+        x2 = int(np.clip(math.ceil(float(all_dst[:, 0].max())), 0, target_w - 1))
+        y2 = int(np.clip(math.ceil(float(all_dst[:, 1].max())), 0, target_h - 1))
 
         torso_anchors = {
             "left_shoulder": sh_l,
@@ -446,7 +485,263 @@ class GarmentAligner:
             roi_bbox=(x1, y1, x2, y2),
             valid=True,
             notes=notes,
+            articulated_parts=articulated_parts,
         )
+
+    @staticmethod
+    def _unit_vec(v: np.ndarray, fallback: np.ndarray) -> np.ndarray:
+        n = float(np.linalg.norm(v))
+        if n < 1e-4:
+            return fallback.astype(np.float32)
+        return (v / n).astype(np.float32)
+
+    @staticmethod
+    def _outward_perp(d: np.ndarray, viewer_side: str) -> np.ndarray:
+        """Continuous singularity-free 2D outward normal for viewer-left / viewer-right limb vectors."""
+        # Image coords (+X right, +Y down):
+        # For d=(0, +1) downward: viewer-left outward=(-1, 0)=(-dy, +dx), viewer-right outward=(+1, 0)=(+dy, -dx)
+        if viewer_side == "left":
+            return np.array([-d[1], d[0]], dtype=np.float32)
+        return np.array([d[1], -d[0]], dtype=np.float32)
+
+    def _build_articulated_parts(
+        self,
+        garment: LoadedGarment,
+        ctype: str,
+        sh_l: tuple[float, float],
+        sh_r: tuple[float, float],
+        sh_center: np.ndarray,
+        hip_l: tuple[float, float],
+        hip_r: tuple[float, float],
+        hip_center: np.ndarray,
+        u_right: np.ndarray,
+        v_down: np.ndarray,
+        sw: float,
+        hw: float,
+        torso_h: float,
+        kp: dict[str, tuple[float, float]],
+        mask_y_top: float | None = None,
+        mask_y_bottom: float | None = None,
+    ) -> list[ArticulatedPartGeometry]:
+        """Build 3-part pose-following limb meshes (torso+sleeves or pelvis+legs) for ANY pose & age."""
+        if not garment.parts:
+            return []
+
+        cfg = self.config
+
+        # --- CASE 1: Long-Sleeve Tops / Outerwear (torso + left_sleeve + right_sleeve) ---
+        if ctype != "Bottoms" and {"torso", "left_sleeve", "right_sleeve"}.issubset(garment.parts.keys()):
+            # Pair viewer-left / viewer-right MediaPipe arm chains cleanly (mirror-invariant!)
+            mp_left_is_viewer_left = (
+                "left_shoulder" in kp
+                and "right_shoulder" in kp
+                and kp["left_shoulder"][0] <= kp["right_shoulder"][0]
+            )
+            vl_pfx = "left" if mp_left_is_viewer_left else "right"
+            vr_pfx = "right" if mp_left_is_viewer_left else "left"
+
+            # 1. Tailored inner torso mesh (stays strictly fitted regardless of how wide arms open!)
+            y_hem = torso_h + 0.02 * sw
+            if mask_y_bottom is not None:
+                mask_reach = (mask_y_bottom - float(sh_center[1])) + 2.0
+                if (torso_h - 0.05 * sw) <= mask_reach <= (torso_h + 0.10 * sw):
+                    y_hem = 0.5 * y_hem + 0.5 * mask_reach
+
+            y_collar_top = -0.26 * sw
+            if mask_y_top is not None:
+                cand_top = mask_y_top - float(sh_center[1])
+                if -0.34 * sw <= cand_top <= -0.14 * sw:
+                    # Only lift neckline upward to cover taller collars; never push it down exposing shoulders
+                    y_collar_top = min(y_collar_top, cand_top)
+            if "nose" in kp:
+                nose_off = float(kp["nose"][1]) - float(sh_center[1])
+                y_collar_top = max(y_collar_top, nose_off + 0.46 * abs(nose_off))
+
+            span = max(torso_h, y_hem - y_collar_top)
+            torso_w = max(sw * 1.12, hw * 1.32)
+            t_rows = [
+                (y_collar_top + 0.14 * span, 0.5 * torso_w * 1.06),
+                (y_collar_top + 0.38 * span, 0.5 * torso_w * 1.00),
+                (y_collar_top + 0.70 * span, 0.5 * torso_w * 0.98),
+                (y_collar_top + 0.96 * span, 0.5 * torso_w * 0.98),
+            ]
+            torso_dst_list: list[np.ndarray] = []
+            for y_off, half_w in t_rows:
+                c = sh_center + y_off * v_down
+                torso_dst_list.extend([c - half_w * u_right, c, c + half_w * u_right])
+            torso_dst = np.stack(torso_dst_list, axis=0).astype(np.float32)
+
+            # Anchor shoulder joints & armpits cleanly to torso edges so sleeves never tear open
+            armpit_l = torso_dst[3]  # row 1 left
+            armpit_r = torso_dst[5]  # row 1 right
+            sh_cap_l = np.array(sh_l, dtype=np.float32)
+            sh_cap_r = np.array(sh_r, dtype=np.float32)
+
+            results: list[ArticulatedPartGeometry] = [
+                ArticulatedPartGeometry(
+                    name="torso",
+                    src_points=garment.parts["torso"].control_points.copy(),
+                    dst_points=torso_dst,
+                    z_order=garment.parts["torso"].z_order,
+                )
+            ]
+
+            for viewer_side, pfx, sh_pt, armpit_pt, sign_out in (
+                ("left", vl_pfx, sh_cap_l, armpit_l, -1.0),
+                ("right", vr_pfx, sh_cap_r, armpit_r, 1.0),
+            ):
+                part = garment.parts[f"{viewer_side}_sleeve"]
+                el_raw = kp.get(f"{pfx}_elbow")
+                wr_raw = kp.get(f"{pfx}_wrist")
+
+                if el_raw is not None:
+                    el_pt = np.array(el_raw, dtype=np.float32)
+                else:
+                    el_pt = sh_pt + 0.52 * torso_h * v_down + (sign_out * 0.14 * sw) * u_right
+
+                if wr_raw is not None:
+                    wr_pt = np.array(wr_raw, dtype=np.float32)
+                else:
+                    d_fallback = self._unit_vec(el_pt - sh_pt, v_down)
+                    wr_pt = el_pt + 0.45 * torso_h * d_fallback
+
+                # Stop cuff right at wrist bone (leave palm & fingers uncovered)
+                cuff_pt = el_pt + 0.94 * (wr_pt - el_pt)
+                d_up = self._unit_vec(el_pt - sh_pt, v_down)
+                d_lo = self._unit_vec(cuff_pt - el_pt, d_up)
+                n_up = self._outward_perp(d_up, viewer_side)
+                n_lo = self._outward_perp(d_lo, viewer_side)
+                n_el = self._unit_vec(n_up + n_lo, n_up)
+
+                # Scale sleeve radii proportionally to shoulder width (adapts automatically to kids & adults)
+                r_sh = 0.25 * sw
+                r_el = 0.21 * sw
+                r_wr = 0.17 * sw
+
+                dst_sh_out = sh_pt + r_sh * n_up - 0.14 * sw * v_down
+                dst_sh_in = armpit_pt - (sign_out * 0.06 * sw) * u_right
+                dst_el_out = el_pt + r_el * n_el
+                dst_el_in = el_pt - r_el * n_el
+                dst_wr_out = cuff_pt + r_wr * n_lo
+                dst_wr_in = cuff_pt - r_wr * n_lo
+
+                sleeve_dst = np.stack(
+                    [dst_sh_out, dst_sh_in, dst_el_out, dst_el_in, dst_wr_out, dst_wr_in],
+                    axis=0,
+                ).astype(np.float32)
+
+                results.append(
+                    ArticulatedPartGeometry(
+                        name=f"{viewer_side}_sleeve",
+                        src_points=part.control_points.copy(),
+                        dst_points=sleeve_dst,
+                        z_order=part.z_order,
+                    )
+                )
+            return results
+
+        # --- CASE 2: Bottoms / Pants / Jeans (pelvis + left_leg + right_leg) ---
+        if ctype == "Bottoms" and {"pelvis", "left_leg", "right_leg"}.issubset(garment.parts.keys()):
+            mp_left_is_viewer_left = (
+                "left_hip" in kp and "right_hip" in kp and kp["left_hip"][0] <= kp["right_hip"][0]
+            )
+            vl_pfx = "left" if mp_left_is_viewer_left else "right"
+            vr_pfx = "right" if mp_left_is_viewer_left else "left"
+
+            leg_len = cfg.bottom_length_ratio * torso_h
+            if "left_ankle" in kp and "right_ankle" in kp:
+                ankle_y = 0.5 * (kp["left_ankle"][1] + kp["right_ankle"][1])
+                measured = ankle_y - float(hip_center[1])
+                if measured > 0.55 * torso_h:
+                    leg_len = measured
+            elif "left_knee" in kp and "right_knee" in kp:
+                knee_y = 0.5 * (kp["left_knee"][1] + kp["right_knee"][1])
+                measured = (knee_y - float(hip_center[1])) * 1.92
+                if measured > 0.55 * torso_h:
+                    leg_len = measured
+
+            # 1. Pelvis / Waistband (6 pts: waist 3 + crotch/hip 3)
+            w_waist = max(hw * 1.50, sw * 1.00)
+            w_pelvis = max(hw * 1.62, sw * 1.06)
+            waist_c = hip_center - 0.14 * torso_h * v_down
+            crotch_c = hip_center + 0.22 * leg_len * v_down
+
+            pelvis_l = crotch_c - 0.5 * w_pelvis * u_right
+            pelvis_r = crotch_c + 0.5 * w_pelvis * u_right
+            pelvis_dst = np.stack(
+                [
+                    waist_c - 0.5 * w_waist * u_right,
+                    waist_c,
+                    waist_c + 0.5 * w_waist * u_right,
+                    pelvis_l,
+                    crotch_c,
+                    pelvis_r,
+                ],
+                axis=0,
+            ).astype(np.float32)
+
+            results = [
+                ArticulatedPartGeometry(
+                    name="pelvis",
+                    src_points=garment.parts["pelvis"].control_points.copy(),
+                    dst_points=pelvis_dst,
+                    z_order=garment.parts["pelvis"].z_order,
+                )
+            ]
+
+            for viewer_side, pfx, hip_pt, pelvis_out, sign_out in (
+                ("left", vl_pfx, np.array(hip_l, dtype=np.float32), pelvis_l, -1.0),
+                ("right", vr_pfx, np.array(hip_r, dtype=np.float32), pelvis_r, 1.0),
+            ):
+                part = garment.parts[f"{viewer_side}_leg"]
+                kn_raw = kp.get(f"{pfx}_knee")
+                an_raw = kp.get(f"{pfx}_ankle")
+
+                thigh_center = 0.5 * (pelvis_out + crotch_c)
+                if kn_raw is not None:
+                    kn_pt = np.array(kn_raw, dtype=np.float32)
+                else:
+                    kn_pt = hip_pt + 0.52 * leg_len * v_down + (sign_out * 0.04 * hw) * u_right
+
+                if an_raw is not None:
+                    an_pt = np.array(an_raw, dtype=np.float32)
+                else:
+                    d_fb = self._unit_vec(kn_pt - hip_pt, v_down)
+                    an_pt = kn_pt + 0.48 * leg_len * d_fb
+
+                # Stop cuff cleanly at the ankle so shoes/sneakers stay visible
+                hem_pt = kn_pt + 0.96 * (an_pt - kn_pt)
+                d_up = self._unit_vec(kn_pt - thigh_center, v_down)
+                d_lo = self._unit_vec(hem_pt - kn_pt, d_up)
+                n_up = self._outward_perp(d_up, viewer_side)
+                n_lo = self._outward_perp(d_lo, viewer_side)
+                n_kn = self._unit_vec(n_up + n_lo, n_up)
+
+                # Scale pant-leg widths proportionally to hip/shoulder width (works for both adults & kids!)
+                r_kn = max(0.35 * hw, 0.22 * sw)
+                r_an = max(0.28 * hw, 0.18 * sw)
+
+                dst_kn_out = kn_pt + r_kn * n_kn
+                dst_kn_in = kn_pt - r_kn * n_kn
+                dst_an_out = hem_pt + r_an * n_lo
+                dst_an_in = hem_pt - r_an * n_lo
+
+                leg_dst = np.stack(
+                    [pelvis_out, crotch_c, dst_kn_out, dst_kn_in, dst_an_out, dst_an_in],
+                    axis=0,
+                ).astype(np.float32)
+
+                results.append(
+                    ArticulatedPartGeometry(
+                        name=f"{viewer_side}_leg",
+                        src_points=part.control_points.copy(),
+                        dst_points=leg_dst,
+                        z_order=part.z_order,
+                    )
+                )
+            return results
+
+        return []
 
     def _build_target_mesh(
         self,

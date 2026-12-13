@@ -1,5 +1,185 @@
 [
   {
+    "product_id": "HDM001",
+    "product_name": "VITON-HD Studio Piece HDM001",
+    "target_category": "Men",
+    "clothing_type": "Tops",
+    "sub_category": "Topwear",
+    "article_type": "Tops",
+    "color": "Studio",
+    "is_hd": true,
+    "dataset_source": "VITON-HD",
+    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM001.png"
+  },
+  {
+    "product_id": "HDM003",
+    "product_name": "VITON-HD Studio Piece HDM003",
+    "target_category": "Men",
+    "clothing_type": "Tops",
+    "sub_category": "Topwear",
+    "article_type": "Tops",
+    "color": "Studio",
+    "is_hd": true,
+    "dataset_source": "VITON-HD",
+    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM003.png"
+  },
+  {
+    "product_id": "HDM004",
+    "product_name": "VITON-HD Studio Piece HDM004",
+    "target_category": "Men",
+    "clothing_type": "Tops",
+    "sub_category": "Topwear",
+    "article_type": "Tops",
+    "color": "Studio",
+    "is_hd": true,
+    "dataset_source": "VITON-HD",
+    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM004.png"
+  },
+  {
+    "product_id": "HDM006",
+    "product_name": "VITON-HD Studio Piece HDM006",
+    "target_category": "Men",
+    "clothing_type": "Tops",
+    "sub_category": "Topwear",
+    "article_type": "Tops",
+    "color": "Studio",
+    "is_hd": true,
+    "dataset_source": "VITON-HD",
+    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM006.png"
+  },
+  {
+    "product_id": "HDM008",
+    "product_name": "VITON-HD Studio Piece HDM008",
+    "target_category": "Men",
+    "clothing_type": "Tops",
+    "sub_category": "Topwear",
+    "article_type": "Tops",
+    "color": "Studio",
+    "is_hd": true,
+    "dataset_source": "VITON-HD",
+    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM008.png"
+  },
+  {
+    "product_id": "HDM011",
+    "product_name": "VITON-HD Studio Piece HDM011",
+    "target_category": "Men",
+    "clothing_type": "Tops",
+    "sub_category": "Topwear",
+    "article_type": "Tops",
+    "color": "Studio",
+    "is_hd": true,
+    "dataset_source": "VITON-HD",
+    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM011.png"
+  },
+  {
+    "product_id": "HDM013",
+    "product_name": "VITON-HD Studio Piece HDM013",
+    "target_category": "Men",
+    "clothing_type": "Tops",
+    "sub_category": "Topwear",
+    "article_type": "Tops",
+    "color": "Studio",
+    "is_hd": true,
+    "dataset_source": "VITON-HD",
+    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM013.png"
+  },
+  {
+    "product_id": "HDM015",
+    "product_name": "VITON-HD Studio Piece HDM015",
+    "target_category": "Men",
+    "clothing_type": "Tops",
+    "sub_category": "Topwear",
+    "article_type": "Tops",
+    "color": "Studio",
+    "is_hd": true,
+    "dataset_source": "VITON-HD",
+    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM015.png"
+  },
+  {
+    "product_id": "HDM020",
+    "product_name": "VITON-HD Studio Piece HDM020",
+    "target_category": "Men",
+    "clothing_type": "Tops",
+    "sub_category": "Topwear",
+    "article_type": "Tops",
+    "color": "Studio",
+    "is_hd": true,
+    "dataset_source": "VITON-HD",
+    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM020.png"
+  },
+  {
+    "product_id": "HDM028",
+    "product_name": "VITON-HD Studio Piece HDM028",
+    "target_category": "Men",
+    "clothing_type": "Tops",
+    "sub_category": "Topwear",
+    "article_type": "Tops",
+    "color": "Studio",
+    "is_hd": true,
+    "dataset_source": "VITON-HD",
+    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM028.png"
+  },
+  {
+    "product_id": "HDM029",
+    "product_name": "VITON-HD Studio Piece HDM029",
+    "target_category": "Men",
+    "clothing_type": "Tops",
+    "sub_category": "Topwear",
+    "article_type": "Tops",
+    "color": "Studio",
+    "is_hd": true,
+    "dataset_source": "VITON-HD",
+    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM029.png"
+  },
+  {
+    "product_id": "HDM034",
+    "product_name": "VITON-HD Studio Piece HDM034",
+    "target_category": "Men",
+    "clothing_type": "Tops",
+    "sub_category": "Topwear",
+    "article_type": "Tops",
+    "color": "Studio",
+    "is_hd": true,
+    "dataset_source": "VITON-HD",
+    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM034.png"
+  },
+  {
+    "product_id": "HDM035",
+    "product_name": "VITON-HD Studio Piece HDM035",
+    "target_category": "Men",
+    "clothing_type": "Tops",
+    "sub_category": "Topwear",
+    "article_type": "Tops",
+    "color": "Studio",
+    "is_hd": true,
+    "dataset_source": "VITON-HD",
+    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM035.png"
+  },
+  {
+    "product_id": "HDM044",
+    "product_name": "VITON-HD Studio Piece HDM044",
+    "target_category": "Men",
+    "clothing_type": "Tops",
+    "sub_category": "Topwear",
+    "article_type": "Tops",
+    "color": "Studio",
+    "is_hd": true,
+    "dataset_source": "VITON-HD",
+    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM044.png"
+  },
+  {
+    "product_id": "HDM048",
+    "product_name": "VITON-HD Studio Piece HDM048",
+    "target_category": "Men",
+    "clothing_type": "Tops",
+    "sub_category": "Topwear",
+    "article_type": "Tops",
+    "color": "Studio",
+    "is_hd": true,
+    "dataset_source": "VITON-HD",
+    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM048.png"
+  },
+  {
     "product_id": "HDW001",
     "product_name": "VITON-HD Studio Piece 001",
     "target_category": "Women",
@@ -8,19 +188,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW001.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW002",
-    "product_name": "VITON-HD Studio Piece 002",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW002.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW001.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -32,43 +200,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW003.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW004",
-    "product_name": "VITON-HD Studio Piece 004",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW004.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW005",
-    "product_name": "VITON-HD Studio Piece 005",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW005.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW006",
-    "product_name": "VITON-HD Studio Piece 006",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW006.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW003.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -80,19 +212,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW007.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW008",
-    "product_name": "VITON-HD Studio Piece 008",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW008.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW007.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -104,7 +224,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW009.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW009.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -116,7 +236,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW010.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW010.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -128,43 +248,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW011.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW012",
-    "product_name": "VITON-HD Studio Piece 012",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW012.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW013",
-    "product_name": "VITON-HD Studio Piece 013",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW013.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW014",
-    "product_name": "VITON-HD Studio Piece 014",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW014.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW011.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -176,7 +260,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW015.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW015.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -188,7 +272,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW016.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW016.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -200,19 +284,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW017.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW018",
-    "product_name": "VITON-HD Studio Piece 018",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW018.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW017.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -224,31 +296,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW019.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW020",
-    "product_name": "VITON-HD Studio Piece 020",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW020.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW021",
-    "product_name": "VITON-HD Studio Piece 021",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW021.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW019.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -260,7 +308,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW022.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW022.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -272,7 +320,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW023.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW023.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -284,7 +332,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW024.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW024.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -296,19 +344,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW025.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW026",
-    "product_name": "VITON-HD Studio Piece 026",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW026.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW025.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -320,43 +356,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW027.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW028",
-    "product_name": "VITON-HD Studio Piece 028",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW028.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW029",
-    "product_name": "VITON-HD Studio Piece 029",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW029.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW030",
-    "product_name": "VITON-HD Studio Piece 030",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW030.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW027.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -368,7 +368,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW031.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW031.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -380,7 +380,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW032.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW032.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -392,19 +392,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW033.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW034",
-    "product_name": "VITON-HD Studio Piece 034",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW034.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW033.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -416,7 +404,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW035.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW035.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -428,7 +416,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW036.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW036.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -440,31 +428,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW037.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW038",
-    "product_name": "VITON-HD Studio Piece 038",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW038.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW039",
-    "product_name": "VITON-HD Studio Piece 039",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW039.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW037.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -476,19 +440,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW040.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW041",
-    "product_name": "VITON-HD Studio Piece 041",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW041.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW040.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -500,7 +452,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW042.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW042.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -512,7 +464,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW043.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW043.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -524,7 +476,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW044.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW044.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -536,19 +488,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW045.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW046",
-    "product_name": "VITON-HD Studio Piece 046",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW046.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW045.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -560,7 +500,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW047.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW047.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -572,7 +512,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW048.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW048.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -584,7 +524,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW049.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW049.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -596,19 +536,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW050.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW051",
-    "product_name": "VITON-HD Studio Piece 051",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW051.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW050.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -620,7 +548,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW052.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW052.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -632,7 +560,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW053.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW053.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -644,7 +572,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW054.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW054.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -656,31 +584,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW055.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW056",
-    "product_name": "VITON-HD Studio Piece 056",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW056.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW057",
-    "product_name": "VITON-HD Studio Piece 057",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW057.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW055.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -692,7 +596,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW058.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW058.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -704,7 +608,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW059.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW059.png",
     "dataset_source": "VITON-HD"
   },
   {
@@ -716,487 +620,7 @@
     "article_type": "Tops",
     "color": "Studio",
     "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW060.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW061",
-    "product_name": "VITON-HD Studio Piece 061",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW061.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW062",
-    "product_name": "VITON-HD Studio Piece 062",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW062.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW063",
-    "product_name": "VITON-HD Studio Piece 063",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW063.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW064",
-    "product_name": "VITON-HD Studio Piece 064",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW064.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW065",
-    "product_name": "VITON-HD Studio Piece 065",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW065.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW066",
-    "product_name": "VITON-HD Studio Piece 066",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW066.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW067",
-    "product_name": "VITON-HD Studio Piece 067",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW067.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW068",
-    "product_name": "VITON-HD Studio Piece 068",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW068.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW069",
-    "product_name": "VITON-HD Studio Piece 069",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW069.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW070",
-    "product_name": "VITON-HD Studio Piece 070",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW070.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW071",
-    "product_name": "VITON-HD Studio Piece 071",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW071.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW072",
-    "product_name": "VITON-HD Studio Piece 072",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW072.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW073",
-    "product_name": "VITON-HD Studio Piece 073",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW073.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW074",
-    "product_name": "VITON-HD Studio Piece 074",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW074.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW075",
-    "product_name": "VITON-HD Studio Piece 075",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW075.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW076",
-    "product_name": "VITON-HD Studio Piece 076",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW076.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW077",
-    "product_name": "VITON-HD Studio Piece 077",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW077.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW078",
-    "product_name": "VITON-HD Studio Piece 078",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW078.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW079",
-    "product_name": "VITON-HD Studio Piece 079",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW079.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW080",
-    "product_name": "VITON-HD Studio Piece 080",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW080.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW081",
-    "product_name": "VITON-HD Studio Piece 081",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW081.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW082",
-    "product_name": "VITON-HD Studio Piece 082",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW082.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW083",
-    "product_name": "VITON-HD Studio Piece 083",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW083.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW084",
-    "product_name": "VITON-HD Studio Piece 084",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW084.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW085",
-    "product_name": "VITON-HD Studio Piece 085",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW085.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW086",
-    "product_name": "VITON-HD Studio Piece 086",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW086.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW087",
-    "product_name": "VITON-HD Studio Piece 087",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW087.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW088",
-    "product_name": "VITON-HD Studio Piece 088",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW088.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW089",
-    "product_name": "VITON-HD Studio Piece 089",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW089.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW090",
-    "product_name": "VITON-HD Studio Piece 090",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW090.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW091",
-    "product_name": "VITON-HD Studio Piece 091",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW091.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW092",
-    "product_name": "VITON-HD Studio Piece 092",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW092.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW093",
-    "product_name": "VITON-HD Studio Piece 093",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW093.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW094",
-    "product_name": "VITON-HD Studio Piece 094",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW094.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW095",
-    "product_name": "VITON-HD Studio Piece 095",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW095.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW096",
-    "product_name": "VITON-HD Studio Piece 096",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW096.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW097",
-    "product_name": "VITON-HD Studio Piece 097",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW097.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW098",
-    "product_name": "VITON-HD Studio Piece 098",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW098.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW099",
-    "product_name": "VITON-HD Studio Piece 099",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW099.jpg",
-    "dataset_source": "VITON-HD"
-  },
-  {
-    "product_id": "HDW100",
-    "product_name": "VITON-HD Studio Piece 100",
-    "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tops",
-    "color": "Studio",
-    "is_hd": true,
-    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW100.jpg",
+    "image_path": "Dataset/Catalog/HD_Studio/Women/HDW060.png",
     "dataset_source": "VITON-HD"
   }
 ]

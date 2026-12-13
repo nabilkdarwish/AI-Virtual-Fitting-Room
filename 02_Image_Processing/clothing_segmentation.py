@@ -91,14 +91,16 @@ def _analyze_garment_structure(
     bottom_cropped = p_max >= (content_bottom - 6)
 
     has_lower_pixels = (
-        np.count_nonzero(clothes_mask[min(clothes_mask.shape[0] - 1, waist_hint_y) :, :]) >= 400
+        np.count_nonzero(clothes_mask[min(clothes_mask.shape[0] - 1, waist_hint_y) :, :])
+        >= max(120, int(0.004 * clothes_mask.shape[0] * clothes_mask.shape[1]))
     )
     has_hip_pose = bool(
         keypoints_dict and ("left_hip" in keypoints_dict or "right_hip" in keypoints_dict)
     )
     # On half-body laptop shots where hips AND upper thighs/pants are visible below waist_hint_y,
     # treat as two-region so upper_clothing_mask terminates cleanly at the true shirt hem (belt line).
-    half_body_with_pants = has_hip_pose and has_lower_pixels and (c_max >= waist_hint_y + 20)
+    min_lower_reach = max(8, int(0.035 * clothes_mask.shape[0]))
+    half_body_with_pants = has_hip_pose and has_lower_pixels and (c_max >= waist_hint_y + min_lower_reach)
     lower_visible = has_lower_pose or half_body_with_pants or (
         has_lower_pixels
         and (
@@ -387,6 +389,8 @@ def detect_clothing_region(
         all_clothes = _fill_small_interior_holes(
             semantic_clothes, max_hole_area=config.max_interior_other_hole_px
         )
+        close_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+        all_clothes = cv2.morphologyEx(all_clothes, cv2.MORPH_CLOSE, close_k)
     else:
         # Non-multiclass fallback (binary/GrabCut mode)
         upper_zone = cv2.bitwise_or(torso_mask, parts["arms_mask"])

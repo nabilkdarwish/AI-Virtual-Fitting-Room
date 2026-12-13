@@ -120,11 +120,30 @@ class _AsyncMaskWorker:
         self._pipe.close()
 
 
+class _MaskTemporalSmoother:
+    """Temporal EMA stabilizer for async 02_IP masks so silhouette edges never flicker live."""
+
+    def __init__(self, alpha: float = 0.35) -> None:
+        self.alpha = float(np.clip(alpha, 0.1, 1.0))
+        self._state: dict[str, np.ndarray] = {}
+
+    def smooth(self, name: str, mask_u8: np.ndarray) -> np.ndarray:
+        cur = mask_u8.astype(np.float32)
+        prev = self._state.get(name)
+        if prev is None or prev.shape != cur.shape:
+            self._state[name] = cur
+            return mask_u8
+        blended = self.alpha * cur + (1.0 - self.alpha) * prev
+        self._state[name] = blended
+        return np.where(blended >= 127.5, 255, 0).astype(np.uint8)
+
+
 def _project_live_frame_with_masks(
     frame_rgb: np.ndarray,
     keypoints_dict: dict[str, Any],
     cached_ip: dict[str, Any] | None,
     work_size: int = 384,
+    mask_smoother: _MaskTemporalSmoother | None = None,
 ) -> dict[str, Any]:
     """Attach the latest async 02_IP masks to the CURRENT live webcam frame with zero motion lag."""
     resized_frame, t_info = ip_mod.resize_with_padding(frame_rgb, (work_size, work_size))
@@ -142,16 +161,18 @@ def _project_live_frame_with_masks(
             "transform_info": t_info,
         }
 
-    def _rs_mask(m: np.ndarray | None) -> np.ndarray:
+    def _rs_mask(key: str) -> np.ndarray:
+        m = cached_ip.get(key)
         if m is None:
             return np.zeros((work_size, work_size), dtype=np.uint8)
-        if m.shape[:2] == (work_size, work_size):
-            return m
-        return cv2.resize(m, (work_size, work_size), interpolation=cv2.INTER_LINEAR)
+        out = m if m.shape[:2] == (work_size, work_size) else cv2.resize(m, (work_size, work_size), interpolation=cv2.INTER_LINEAR)
+        if mask_smoother is not None:
+            out = mask_smoother.smooth(key, out)
+        return out
 
-    ag_mask = _rs_mask(cached_ip.get("agnostic_mask"))
-    pr_mask = _rs_mask(cached_ip.get("preserve_mask"))
-    pe_mask = _rs_mask(cached_ip.get("person_mask"))
+    ag_mask = _rs_mask("agnostic_mask")
+    pr_mask = _rs_mask("preserve_mask")
+    pe_mask = _rs_mask("person_mask")
     ag_img = ip_mod.create_agnostic_image(resized_frame, ag_mask)
 
     cached_waist = cached_ip.get("waist_split_y")
@@ -289,6 +310,7 @@ def run_interactive_demo(start_with_webcam: bool = True, self_test: bool = False
     fp_live = FrameProcessor(config=VisionConfig(headless=True, static_image_mode=False, mirror_flip=True))
     fp_photo = FrameProcessor(config=VisionConfig(headless=True, static_image_mode=True, mirror_flip=False))
     ip_worker = _AsyncMaskWorker(target_size=256)
+    mask_smoother = _MaskTemporalSmoother(alpha=0.35)
     ip_photo_pipe = ip_mod.ImageProcessingPipeline(config=ip_mod.DEFAULT_CONFIG)
     ai_gpu = ai_mod.TryOnRefinerVTONModel(device="auto")
     ai_cpu = ai_mod.TryOnRefinerVTONModel(device="cpu")
@@ -319,7 +341,11 @@ def run_interactive_demo(start_with_webcam: bool = True, self_test: bool = False
                     ip_worker.submit(cv_res, cur_garment.clothing_type)
 
                 ip_out = _project_live_frame_with_masks(
-                    frame_rgb, kp_dict, ip_worker.get_latest(), work_size=384
+                    frame_rgb,
+                    kp_dict,
+                    ip_worker.get_latest(),
+                    work_size=384,
+                    mask_smoother=mask_smoother,
                 )
                 src_label = "Webcam Live"
             else:

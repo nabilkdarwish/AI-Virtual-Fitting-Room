@@ -62,15 +62,60 @@ def _filter_large_components(binary_mask: np.ndarray, min_area: int) -> np.ndarr
     return out
 
 
-def _detect_headwear_mask(multiclass_map: np.ndarray | None) -> np.ndarray:
-    """Identify hijab/headscarf pixels framing the face/crown so they stay protected."""
+def _detect_headwear_mask(
+    multiclass_map: np.ndarray | None,
+    person_mask: np.ndarray | None = None,
+    keypoints_dict: dict[str, Any] | None = None,
+) -> np.ndarray:
+    """Identify hijab/headscarf pixels strictly framing the primary user's head/face."""
     h, w = multiclass_map.shape[:2] if multiclass_map is not None else (0, 0)
     if multiclass_map is None or h == 0 or w == 0:
         return np.zeros((0, 0), dtype=np.uint8)
 
-    face_mask = multiclass_map == MP_CLASS_FACE_SKIN
-    clothes_mask = multiclass_map == MP_CLASS_CLOTHES
-    if np.count_nonzero(face_mask) < 20 or not np.any(clothes_mask):
+    in_person = (person_mask >= 128) if (person_mask is not None and person_mask.shape == (h, w)) else np.ones((h, w), dtype=bool)
+    raw_face = (multiclass_map == MP_CLASS_FACE_SKIN) & in_person
+    clothes_mask = (multiclass_map == MP_CLASS_CLOTHES) & in_person
+
+    # If pose shoulders exist, exclude any stray face detections below shoulder level (e.g. background people)
+    shoulder_limit_y: float | None = None
+    sw_est: float | None = None
+    nose_pt: tuple[float, float] | None = None
+    if keypoints_dict:
+        ls = keypoints_dict.get("left_shoulder")
+        rs = keypoints_dict.get("right_shoulder")
+        if ls is not None and rs is not None:
+            shoulder_limit_y = float(min(ls[1], rs[1]))
+            sw_est = max(18.0, float(np.hypot(ls[0] - rs[0], ls[1] - rs[1])))
+            raw_face = raw_face & (np.arange(h)[:, None] <= int(round(shoulder_limit_y + 0.08 * sw_est)))
+        if "nose" in keypoints_dict and keypoints_dict["nose"] is not None:
+            nose_pt = (float(keypoints_dict["nose"][0]), float(keypoints_dict["nose"][1]))
+
+    if np.count_nonzero(raw_face) < 20 or not np.any(clothes_mask):
+        return np.zeros((h, w), dtype=np.uint8)
+
+    # Isolate ONLY the single primary user's face component (never merge with classmates in background!)
+    n_lbl, labels, stats, centroids = cv2.connectedComponentsWithStats(
+        raw_face.astype(np.uint8) * 255, connectivity=8
+    )
+    if n_lbl <= 1:
+        return np.zeros((h, w), dtype=np.uint8)
+
+    best_lbl = 1
+    if nose_pt is not None:
+        best_dist = float("inf")
+        for idx in range(1, n_lbl):
+            if int(stats[idx, cv2.CC_STAT_AREA]) < 15:
+                continue
+            cx, cy = float(centroids[idx][0]), float(centroids[idx][1])
+            d = float(np.hypot(cx - nose_pt[0], cy - nose_pt[1]))
+            if d < best_dist:
+                best_dist = d
+                best_lbl = idx
+    else:
+        best_lbl = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+
+    face_mask = labels == best_lbl
+    if np.count_nonzero(face_mask) < 20:
         return np.zeros((h, w), dtype=np.uint8)
 
     f_ys, f_xs = np.where(face_mask)
@@ -89,7 +134,11 @@ def _detect_headwear_mask(multiclass_map: np.ndarray | None) -> np.ndarray:
     if upper_cloth_px < 100 or (upper_cloth_px / float(np.count_nonzero(face_mask))) < 0.20:
         return np.zeros((h, w), dtype=np.uint8)
 
-    headwear_band = in_head_cols & (ys_grid <= fy1 + 0.22 * fh)
+    max_headwear_y = fy1 + 0.22 * fh
+    if shoulder_limit_y is not None and sw_est is not None:
+        max_headwear_y = min(max_headwear_y, shoulder_limit_y + 0.04 * sw_est)
+
+    headwear_band = in_head_cols & (ys_grid <= max_headwear_y)
     return np.where(clothes_mask & headwear_band, 255, 0).astype(np.uint8)
 
 
@@ -229,7 +278,13 @@ def parse_body_parts(
         and "right_shoulder" in keypoints_dict
     )
     has_multiclass = multiclass_map is not None and multiclass_map.shape == (h, w)
-    headwear_mask = _detect_headwear_mask(multiclass_map) if has_multiclass else empty_mask.copy()
+    headwear_mask = (
+        _detect_headwear_mask(
+            multiclass_map, person_mask=person_bin, keypoints_dict=keypoints_dict
+        )
+        if has_multiclass
+        else empty_mask.copy()
+    )
     fallback_kp = _infer_fallback_keypoints(
         person_bin, multiclass_map=multiclass_map, headwear_mask=headwear_mask
     )
@@ -290,6 +345,10 @@ def parse_body_parts(
             255,
             0,
         ).astype(np.uint8)
+        if has_pose:
+            # Never allow stray background faces or hair misclassifications to invade the user's chest/torso
+            head_max_y = int(min(h, round(shoulder_mid[1] + 0.25 * shoulder_width)))
+            semantic_head_skin[head_max_y:, :] = 0
         if np.any(headwear_mask):
             semantic_head_skin = cv2.bitwise_or(semantic_head_skin, headwear_mask)
         semantic_body_skin = np.where(
@@ -378,11 +437,19 @@ def parse_body_parts(
     if has_pose:
         for side in ("left", "right"):
             wrist = kp.get(f"{side}_wrist")
+            elbow = kp.get(f"{side}_elbow")
             if wrist is not None:
+                hx, hy = float(wrist[0]), float(wrist[1])
+                if elbow is not None:
+                    vx, vy = hx - float(elbow[0]), hy - float(elbow[1])
+                    vlen = max(1e-3, float(np.hypot(vx, vy)))
+                    # Offset protection slightly past the wrist joint onto the palm/fingers, not sleeve cuffs
+                    hx += (vx / vlen) * (0.45 * hand_radius)
+                    hy += (vy / vlen) * (0.45 * hand_radius)
                 cv2.circle(
                     preserve_mask,
-                    _pt_int(wrist),
-                    int(round(hand_radius * 0.85)),
+                    _pt_int((hx, hy)),
+                    max(4, int(round(hand_radius * 0.72))),
                     255,
                     thickness=-1,
                 )

@@ -217,7 +217,7 @@ def _build_local_frame(
 
 
 class TemporalAlignmentSmoother:
-    """Lightweight EMA smoother for target control points across live video frames."""
+    """Adaptive velocity-aware smoother (deadband + EMA) that stops landmark tremor without motion lag."""
 
     def __init__(self, alpha: float = 0.55) -> None:
         self.alpha = float(np.clip(alpha, 0.05, 1.0))
@@ -227,10 +227,22 @@ class TemporalAlignmentSmoother:
         self._prev_dst = None
 
     def smooth(self, dst_points: np.ndarray) -> np.ndarray:
-        if self._prev_dst is None or self._prev_dst.shape != dst_points.shape or self.alpha >= 0.999:
-            self._prev_dst = dst_points.astype(np.float32).copy()
+        cur = dst_points.astype(np.float32)
+        if self._prev_dst is None or self._prev_dst.shape != cur.shape or self.alpha >= 0.999:
+            self._prev_dst = cur.copy()
             return self._prev_dst.copy()
-        blended = self.alpha * dst_points.astype(np.float32) + (1.0 - self.alpha) * self._prev_dst
+
+        # Measure per-frame displacement in pixels: kill sub-2px webcam tremor, stay snappy on real movement
+        disp = float(np.mean(np.linalg.norm(cur - self._prev_dst, axis=1)))
+        if disp < 1.8:
+            eff_alpha = min(0.10, self.alpha * 0.20)
+        elif disp < 9.0:
+            t = (disp - 1.8) / 7.2
+            eff_alpha = 0.12 + t * (min(0.45, self.alpha) - 0.12)
+        else:
+            eff_alpha = min(0.70, max(self.alpha, 0.55))
+
+        blended = eff_alpha * cur + (1.0 - eff_alpha) * self._prev_dst
         self._prev_dst = blended.astype(np.float32)
         return self._prev_dst.copy()
 
@@ -377,8 +389,9 @@ class GarmentAligner:
             kp=kp,
             mask_w_sh=mask_w_sh,
             mask_w_mid=mask_w_mid,
-            mask_y_top=mask_y_top,
-            mask_y_bottom=mask_y_bottom,
+            # On live video, anchor vertically to the smooth pose skeleton so async mask ticks never bounce
+            mask_y_top=None if apply_temporal_smoothing else mask_y_top,
+            mask_y_bottom=None if apply_temporal_smoothing else mask_y_bottom,
         )
 
         if apply_temporal_smoothing:
@@ -510,10 +523,10 @@ class GarmentAligner:
             is_long_sleeve = g_row_widths[2] >= 0.92 * g_row_widths[0]
 
             if is_long_sleeve:
-                # Preserve exact 1:1 natural sweatshirt/sweater/jacket silhouette scaled cleanly to shoulders,
-                # and align forearm/wrist cuffs snugly to Youssef's real elbows & wrists (no extra cuff flare).
+                # Tailored 1:1 silhouette fit calibrated to real body proportions (shoulders ~1.24*sw)
+                # with snug forearm/wrist tracking so the top looks fitted, never baggy or over-wide.
                 g_sh_ref = max(8.0, g_row_widths[0])
-                scale_x = (sw * 1.38) / g_sh_ref
+                scale_x = (sw * 1.24) / g_sh_ref
                 w_sh = g_row_widths[0] * scale_x
                 w_chest = g_row_widths[1] * scale_x
                 w_waist = g_row_widths[2] * scale_x
@@ -522,44 +535,45 @@ class GarmentAligner:
                 if "left_elbow" in kp and "right_elbow" in kp:
                     el_l, el_r = _order_left_right(kp["left_elbow"], kp["right_elbow"])
                     elbow_span = float(math.hypot(el_r[0] - el_l[0], el_r[1] - el_l[1]))
-                    target_mid = float(np.clip(elbow_span * 1.20, sw * 1.34, sw * 1.85))
-                    w_chest = max(w_chest, target_mid * 0.95)
-                    w_waist = float(np.clip(w_waist, target_mid * 0.96, target_mid * 1.08))
+                    target_mid = float(np.clip(elbow_span * 1.14, sw * 1.28, sw * 1.78))
+                    w_chest = float(np.clip(w_chest, target_mid * 0.86, target_mid * 1.04))
+                    w_waist = float(np.clip(w_waist, target_mid * 0.94, target_mid * 1.06))
                 if "left_wrist" in kp and "right_wrist" in kp:
                     wr_l, wr_r = _order_left_right(kp["left_wrist"], kp["right_wrist"])
                     wrist_span = float(math.hypot(wr_r[0] - wr_l[0], wr_r[1] - wr_l[1]))
-                    target_bot = float(np.clip(wrist_span * 1.14, sw * 1.28, sw * 1.78))
-                    w_hem = float(np.clip(w_hem, target_bot * 0.95, target_bot * 1.05))
+                    target_bot = float(np.clip(wrist_span * 1.12, sw * 1.26, sw * 1.76))
+                    w_hem = float(np.clip(w_hem, target_bot * 0.94, target_bot * 1.04))
             else:
                 # Short-sleeve polo / t-shirt: anchor torso width strictly to skeleton (never flaring waist)
                 g_waist_ref = max(8.0, 0.5 * (g_row_widths[2] + g_row_widths[3]))
                 row_ratios = [float(np.clip(gw / g_waist_ref, 0.78, 1.58)) for gw in g_row_widths]
-                torso_fit_w = max(sw * 1.32, hw * 1.48)
+                torso_fit_w = max(sw * 1.26, hw * 1.44)
                 hip_taper = float(np.clip((hw / max(sw, 1.0)) / 0.76, 0.94, 1.06))
-                w_sh = torso_fit_w * max(row_ratios[0], 1.12)
+                w_sh = torso_fit_w * max(row_ratios[0], 1.10)
                 w_chest = torso_fit_w * row_ratios[1]
                 w_waist = torso_fit_w * row_ratios[2] * hip_taper
                 w_hem = torso_fit_w * row_ratios[3] * hip_taper
 
-            # 2. Vertical fit: anchor top collar at base of neck and hem right at the true belt/hip hem
-            y_hem = torso_h + 0.20 * sw
+            # 2. Vertical fit: collarbone neckline -> true hip/belt hem (never stretching over trousers)
+            y_hem = torso_h + 0.02 * sw
             if mask_y_bottom is not None:
-                mask_reach = (mask_y_bottom - float(sh_center[1])) + 3.0
-                # Clamp mask hem strictly around the real hip line so Tops never stretch over trousers
-                min_hem = torso_h + 0.08 * sw
-                max_hem = torso_h + 0.30 * sw
+                mask_reach = (mask_y_bottom - float(sh_center[1])) + 2.0
+                # Clamp mask hem strictly around the real hip/belt line
+                min_hem = torso_h - 0.05 * sw
+                max_hem = torso_h + 0.10 * sw
                 if min_hem <= mask_reach <= max_hem:
-                    y_hem = max(y_hem, mask_reach)
+                    y_hem = 0.5 * y_hem + 0.5 * mask_reach
 
-            y_collar_top = -0.22 * sw
+            # Sit top of ribbed collar cleanly right at the collarbone / base of neck (covers old shoulder seam)
+            y_collar_top = -0.26 * sw
             if mask_y_top is not None:
                 cand_top = (mask_y_top - float(sh_center[1]))
-                if -0.34 * sw <= cand_top <= 0.04 * sw:
+                if -0.32 * sw <= cand_top <= -0.14 * sw:
                     y_collar_top = cand_top
             if "nose" in kp:
                 nose_off = float(kp["nose"][1]) - float(sh_center[1])
-                # Keep collar cleanly below chin (~58% down from nose to shoulder joint center)
-                chin_safe_top = nose_off + 0.58 * abs(nose_off)
+                # Keep collar cleanly below chin (~46% down from nose to shoulder center = throat base)
+                chin_safe_top = nose_off + 0.46 * abs(nose_off)
                 y_collar_top = max(y_collar_top, chin_safe_top)
 
             span = max(torso_h, y_hem - y_collar_top)

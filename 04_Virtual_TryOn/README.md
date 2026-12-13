@@ -54,13 +54,49 @@
 
 ## ✅ حالة التنفيذ والتشغيل
 
-جميع الملفات الـ 7 تم تنفيذها وربطها بالكامل مع `01_Computer_Vision` و `02_Image_Processing` و `03_AI_Models` و `05_Frontend_Backend/frontend/app.py`:
-- عزل تلقائي لصور الملابس + إزالة الموديل البشري من صور الكتالوج (`garment_loader.py`).
-- محاذاة تلقائية للأكتاف والخصر مع دعم الكاميرا القريبة (`ESTIMATED_HIPS`) في `garment_alignment.py`.
-- تشويه هندسي بـ 3 أوضاع (`tps`, `perspective`, `affine`) في `garment_warping.py`.
-- مطابقة إضاءة الغرفة في فضاء LAB + تظليل أسطواني 3D + ظل تلامس (`rendering.py`).
-- دمج مع حماية الوجه والشعر واليدين واسترجاع الدقة الكاملة (`compositor.py`).
-- تشغيل اختبارات الموديول:
-```bash
-pytest 04_Virtual_TryOn/tests Tests/integration/test_pipeline_integration.py Tests/system/test_end_to_end.py -v
+### المرحلة الحالية (جاهزة الآن لبدء شغل محمد علاء في `03_AI_Models`)
+- ✅ `tryon_config.py`: إعدادات التحجيم والمحاذاة والتشويه الهندسي وفلاتر الحشمة للكتالوج.
+- ✅ `garment_loader.py`: تحميل كتالوج الملابس الكامل (`HD_Studio` + `Men/Women/Boys/Girls`) مع استبعاد الملابس الداخلية/غير اللائقة، وعزل خلفية القطعة (`RGBA`) واستخراج 12 نقطة تحكم تشريحية.
+- ✅ `garment_alignment.py`: محاذاة القطعة تلقائياً مع نقاط جسم يوسف (`01_Computer_Vision`) ومتولي (`02_Image_Processing`)، مع دعم اللقطة الكاملة ولقطة كاميرا اللاب القريبة (`hips_estimated=True`) ومنع الالتواء عند عكس المرآة.
+- ✅ `garment_warping.py`: تشويه هندسي بـ 3 أوضاع (`tps`, `perspective`, `affine`) بدون حواف سوداء (Premultiplied Alpha).
+- ✅ `ai_handoff.py` & `__init__.py`: دالة موحدة تسلم **محمد علاء (`03_AI_Models`)** كل المدخلات المطلوبة في خطوة واحدة!
+
+### 🔗 واجهة الاستلام الجاهزة لـ محمد علاء (`03_AI_Models`)
+
+```python
+import importlib
+
+cv_mod = importlib.import_module("01_Computer_Vision")
+tryon = importlib.import_module("04_Virtual_TryOn")
+
+# 1. استلام مخرج يوسف (FrameResult) + اختيار قطعة ملابس من الكتالوج (مثلاً "HDM001" أو مسار صورة)
+#    الدالة تشغل 02_Image_Processing تلقائياً (أو تقبل ip_output لو شغّلته قبلها) وترجع كل شيء جاهز:
+ai_inputs = tryon.prepare_inputs_for_ai_models(
+    garment="HDM001",              # product_id أو Path أو ndarray
+    frame_or_cv_result=cv_result,  # مخرج يوسف مباشرة (أو فريم RGB + keypoints_dict)
+    warp_mode="tps",               # "tps" | "perspective" | "affine"
+)
+
+# المخرجات الجاهزة لموديل الـ AI داخل ai_inputs:
+# - من نبيل (04_Virtual_TryOn) + يوسف (01_Computer_Vision):
+#     ai_inputs["aligned_garment_rgb"]    -> (512, 512, 3) uint8 RGB قطعة الملابس المحاذاة والمطوّعة
+#     ai_inputs["aligned_garment_rgba"]   -> (512, 512, 4) uint8 RGBA
+#     ai_inputs["aligned_garment_mask"]   -> (512, 512) uint8 0/255
+#     ai_inputs["garment_rgb"]            -> صورة القطعة المسطحة المعزولة (لموديلات مثل IDM-VTON / CatVTON)
+#     ai_inputs["garment_mask"]           -> ماسك القطعة المسطحة
+#     ai_inputs["keypoints_resized"]      -> نقاط الجسم في إحداثيات 512x512
+#     ai_inputs["keypoints_normalized"]   -> نقاط الجسم مطبّعة [0..1]
+#     ai_inputs["torso_anchors"]          -> الكتفين، الصدر، الوسط، الوركين، زاوية الميل
+# - من محمد متولي (02_Image_Processing):
+#     ai_inputs["person_image"]           -> (512, 512, 3) RGB
+#     ai_inputs["agnostic_image"]         -> (512, 512, 3) RGB
+#     ai_inputs["clothing_mask"]          -> (512, 512) uint8 0/255
+#     ai_inputs["preserve_mask"]          -> (512, 512) uint8 0/255
 ```
+
+- تشغيل اختبارات الموديول والربط مع `01` و`02`:
+```bash
+pytest 04_Virtual_TryOn/tests -v
+```
+
+*(الخطوة التالية بعد استلام `03_AI_Models`: إضافة `rendering.py` و`compositor.py` و`tryon_engine.py` لدمج الإخراج النهائي مع `05_Frontend_Backend`.)*

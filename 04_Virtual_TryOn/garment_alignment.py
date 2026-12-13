@@ -1,0 +1,505 @@
+"""Body-to-garment geometric alignment supporting full-body and close-up laptop webcam framing."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+
+try:
+    from .garment_loader import LoadedGarment
+    from .tryon_config import DEFAULT_TRYON_CONFIG, TryOnConfig
+except ImportError:
+    from garment_loader import LoadedGarment
+    from tryon_config import DEFAULT_TRYON_CONFIG, TryOnConfig
+
+
+@dataclass
+class AlignmentGeometry:
+    """Computed target body geometry and 12-point garment-to-body warp correspondence."""
+
+    target_height: int
+    target_width: int
+    clothing_type: str
+    src_points: np.ndarray  # float32 (N, 2) in garment RGBA space
+    dst_points: np.ndarray  # float32 (N, 2) in target frame (H, W) space
+    control_labels: list[str]
+    keypoints_px: dict[str, tuple[float, float]]  # Canonical body keypoints in (H, W) pixels
+    keypoints_norm: dict[str, tuple[float, float]]  # Canonical body keypoints normalized [0..1]
+    torso_anchors: dict[str, Any]  # Structured anchors & dimensions for AI models / Try-On
+    shoulder_width_px: float
+    torso_height_px: float
+    shoulder_tilt_deg: float
+    hips_estimated: bool
+    roi_bbox: tuple[int, int, int, int]  # (x1, y1, x2, y2) clamped to target canvas
+    valid: bool = True
+    notes: str = ""
+    extra: dict[str, Any] = field(default_factory=dict)
+
+
+def _extract_xy(val: Any, width: int, height: int, normalized: bool) -> tuple[float, float] | None:
+    """Extract (x_px, y_px) from tuple, LandmarkPoint, or 01_Computer_Vision serialized dict."""
+    if val is None:
+        return None
+    if hasattr(val, "pixel_x") and hasattr(val, "pixel_y"):
+        if hasattr(val, "visible") and not bool(getattr(val, "visible")):
+            return None
+        if normalized and hasattr(val, "x") and hasattr(val, "y"):
+            return float(val.x) * width, float(val.y) * height
+        return float(val.pixel_x), float(val.pixel_y)
+
+    if isinstance(val, dict):
+        if "visible" in val and not bool(val["visible"]):
+            return None
+        if not normalized and isinstance(val.get("pixel"), dict):
+            px = val["pixel"]
+            return float(px["x"]), float(px["y"])
+        if isinstance(val.get("normalized"), dict):
+            nm = val["normalized"]
+            return float(nm["x"]) * width, float(nm["y"]) * height
+        if "x" in val and "y" in val:
+            x, y = float(val["x"]), float(val["y"])
+            return (x * width, y * height) if normalized else (x, y)
+        return None
+
+    try:
+        x, y = float(val[0]), float(val[1])
+    except (TypeError, IndexError, KeyError, ValueError):
+        return None
+    return (x * width, y * height) if normalized else (x, y)
+
+
+def normalize_body_keypoints(
+    keypoints_source: Any,
+    target_shape: tuple[int, int],
+    transform_info: dict[str, int | float] | None = None,
+    normalized: bool = False,
+) -> dict[str, tuple[float, float]]:
+    """Unwrap keypoints from 01_Computer_Vision (FrameResult / to_handoff_tuple), 02_IP, or flat dicts.
+
+    If `transform_info` (from 02_Image_Processing.resize_with_padding) is provided, source pixel
+    coordinates are projected into the resized target canvas automatically.
+    """
+    target_h, target_w = int(target_shape[0]), int(target_shape[1])
+    if not keypoints_source:
+        return {}
+
+    src_w = int(transform_info["src_width"]) if transform_info and "src_width" in transform_info else target_w
+    src_h = int(transform_info["src_height"]) if transform_info and "src_height" in transform_info else target_h
+
+    entries: list[tuple[str, Any]] = []
+    if hasattr(keypoints_source, "landmarks") and isinstance(getattr(keypoints_source, "landmarks"), dict):
+        entries.extend(keypoints_source.landmarks.items())
+        derived = getattr(keypoints_source, "derived_anchors", None)
+        if isinstance(derived, dict):
+            entries.extend(derived.items())
+    elif isinstance(keypoints_source, dict):
+        # Grouped keys (lowest priority fallback)
+        group_map = (
+            ("shoulders", {"left": "left_shoulder", "right": "right_shoulder", "center": "shoulder_center"}),
+            ("hips", {"left": "left_hip", "right": "right_hip", "center": "hip_center"}),
+            ("elbows", {"left": "left_elbow", "right": "right_elbow"}),
+            ("wrists", {"left": "left_wrist", "right": "right_wrist"}),
+        )
+        for grp_k, sub_map in group_map:
+            grp = keypoints_source.get(grp_k)
+            if isinstance(grp, dict):
+                for sub_k, canonical in sub_map.items():
+                    if sub_k in grp and grp[sub_k] is not None:
+                        entries.append((canonical, grp[sub_k]))
+
+        if isinstance(keypoints_source.get("landmarks_33"), dict):
+            entries.extend(keypoints_source["landmarks_33"].items())
+        if isinstance(keypoints_source.get("derived_anchors"), dict):
+            entries.extend(keypoints_source["derived_anchors"].items())
+
+        meta_keys = {
+            "person_detected",
+            "overall_confidence",
+            "human_detection",
+            "tracking",
+            "torso_metrics",
+            "shoulders",
+            "hips",
+            "elbows",
+            "wrists",
+            "derived_anchors",
+            "landmarks_33",
+        }
+        for k, v in keypoints_source.items():
+            if k not in meta_keys:
+                entries.append((k, v))
+
+    scale = float(transform_info["scale"]) if transform_info and "scale" in transform_info else 1.0
+    pad_left = float(transform_info["pad_left"]) if transform_info and "pad_left" in transform_info else 0.0
+    pad_top = float(transform_info["pad_top"]) if transform_info and "pad_top" in transform_info else 0.0
+
+    out: dict[str, tuple[float, float]] = {}
+    for name, raw_val in entries:
+        xy = _extract_xy(raw_val, src_w, src_h, normalized=normalized)
+        if xy is None:
+            continue
+        x, y = xy
+        if transform_info is not None:
+            x = x * scale + pad_left
+            y = y * scale + pad_top
+        out[name] = (float(x), float(y))
+    return out
+
+
+def _infer_fallback_shoulders_from_mask(
+    mask: np.ndarray | None,
+    target_h: int,
+    target_w: int,
+) -> tuple[tuple[float, float], tuple[float, float], tuple[float, float], tuple[float, float]]:
+    """Fallback shoulder/hip estimates from clothing_mask or person_mask when pose is absent."""
+    if mask is not None and np.any(mask > 0):
+        ys, xs = np.where(mask > 0)
+        x0, x1 = float(xs.min()), float(xs.max())
+        y0, y1 = float(ys.min()), float(ys.max())
+        cx = 0.5 * (x0 + x1)
+        bw = max(30.0, x1 - x0)
+        bh = max(40.0, y1 - y0)
+        ls = (cx - 0.36 * bw, y0 + 0.14 * bh)
+        rs = (cx + 0.36 * bw, y0 + 0.14 * bh)
+        lh = (cx - 0.30 * bw, y0 + 0.86 * bh)
+        rh = (cx + 0.30 * bw, y0 + 0.86 * bh)
+        return ls, rs, lh, rh
+
+    # Neutral centered fallback
+    cx, cy = target_w * 0.5, target_h * 0.45
+    sw = target_w * 0.28
+    th = sw * 1.45
+    return (
+        (cx - 0.5 * sw, cy - 0.45 * th),
+        (cx + 0.5 * sw, cy - 0.45 * th),
+        (cx - 0.42 * sw, cy + 0.55 * th),
+        (cx + 0.42 * sw, cy + 0.55 * th),
+    )
+
+
+def _order_left_right(
+    pt_a: tuple[float, float],
+    pt_b: tuple[float, float],
+) -> tuple[tuple[float, float], tuple[float, float]]:
+    """Order a bilateral landmark pair by image X (viewer-left, viewer-right) to prevent mirror twist."""
+    return (pt_a, pt_b) if pt_a[0] <= pt_b[0] else (pt_b, pt_a)
+
+
+def _build_local_frame(
+    left_pt: tuple[float, float],
+    right_pt: tuple[float, float],
+    down_vec: np.ndarray,
+    max_rot_deg: float,
+) -> tuple[np.ndarray, np.ndarray, float]:
+    """Build orthonormal (u_right, v_down) torso basis vectors and clamped tilt angle in degrees."""
+    dx = right_pt[0] - left_pt[0]
+    dy = right_pt[1] - left_pt[1]
+    length = max(1e-5, math.hypot(dx, dy))
+    raw_angle = math.degrees(math.atan2(dy, dx))
+    clamped_angle = float(np.clip(raw_angle, -max_rot_deg, max_rot_deg))
+    rad = math.radians(clamped_angle)
+    u_right = np.array([math.cos(rad), math.sin(rad)], dtype=np.float32)
+
+    # Perpendicular downward axis aligned with torso vector
+    v_perp = np.array([-u_right[1], u_right[0]], dtype=np.float32)
+    if float(np.dot(v_perp, down_vec)) < 0.0:
+        v_perp = -v_perp
+    v_norm = float(np.linalg.norm(down_vec))
+    if v_norm > 1e-3:
+        v_blend = 0.75 * (down_vec / v_norm) + 0.25 * v_perp
+        v_down = (v_blend / max(1e-5, float(np.linalg.norm(v_blend)))).astype(np.float32)
+    else:
+        v_down = v_perp
+    return u_right, v_down, clamped_angle
+
+
+class TemporalAlignmentSmoother:
+    """Lightweight EMA smoother for target control points across live video frames."""
+
+    def __init__(self, alpha: float = 0.55) -> None:
+        self.alpha = float(np.clip(alpha, 0.05, 1.0))
+        self._prev_dst: np.ndarray | None = None
+
+    def reset(self) -> None:
+        self._prev_dst = None
+
+    def smooth(self, dst_points: np.ndarray) -> np.ndarray:
+        if self._prev_dst is None or self._prev_dst.shape != dst_points.shape or self.alpha >= 0.999:
+            self._prev_dst = dst_points.astype(np.float32).copy()
+            return self._prev_dst.copy()
+        blended = self.alpha * dst_points.astype(np.float32) + (1.0 - self.alpha) * self._prev_dst
+        self._prev_dst = blended.astype(np.float32)
+        return self._prev_dst.copy()
+
+
+class GarmentAligner:
+    """Computes anatomically accurate garment-to-body target control meshes."""
+
+    def __init__(self, config: TryOnConfig = DEFAULT_TRYON_CONFIG) -> None:
+        self.config = config
+        self._smoother = TemporalAlignmentSmoother(alpha=config.alignment_smoothing_alpha)
+
+    def reset_temporal_state(self) -> None:
+        self._smoother.reset()
+
+    def align(
+        self,
+        garment: LoadedGarment,
+        keypoints_source: Any,
+        target_shape: tuple[int, int],
+        clothing_mask: np.ndarray | None = None,
+        transform_info: dict[str, int | float] | None = None,
+        keypoints_normalized: bool = False,
+        apply_temporal_smoothing: bool = False,
+    ) -> AlignmentGeometry:
+        """Compute exact 12-point garment -> body target geometry in target_shape (H, W)."""
+        target_h, target_w = int(target_shape[0]), int(target_shape[1])
+        kp = normalize_body_keypoints(
+            keypoints_source,
+            target_shape=(target_h, target_w),
+            transform_info=transform_info,
+            normalized=keypoints_normalized,
+        )
+
+        # Resolve shoulders & hips with full close-up safety
+        hips_estimated = False
+        notes = ""
+        if "left_shoulder" in kp and "right_shoulder" in kp:
+            sh_l, sh_r = _order_left_right(kp["left_shoulder"], kp["right_shoulder"])
+            sh_center = (0.5 * (sh_l[0] + sh_r[0]), 0.5 * (sh_l[1] + sh_r[1]))
+            sw = max(20.0, float(math.hypot(sh_r[0] - sh_l[0], sh_r[1] - sh_l[1])))
+
+            if "left_hip" in kp and "right_hip" in kp:
+                hip_l, hip_r = _order_left_right(kp["left_hip"], kp["right_hip"])
+            elif "hip_center" in kp:
+                # Reuse 01_Computer_Vision's close-up estimated hip_center
+                hips_estimated = True
+                notes = "ESTIMATED_HIPS_FROM_CV"
+                hc = kp["hip_center"]
+                half_hw = 0.42 * sw
+                hip_l = (hc[0] - half_hw, hc[1])
+                hip_r = (hc[0] + half_hw, hc[1])
+            else:
+                hips_estimated = True
+                notes = "ESTIMATED_HIPS_FROM_SHOULDERS"
+                est_th = self.config.closeup_torso_height_ratio * sw
+                half_hw = 0.42 * sw
+                hip_l = (sh_center[0] - half_hw, sh_center[1] + est_th)
+                hip_r = (sh_center[0] + half_hw, sh_center[1] + est_th)
+        else:
+            hips_estimated = True
+            notes = "FALLBACK_MASK_OR_CENTER"
+            sh_l, sh_r, hip_l, hip_r = _infer_fallback_shoulders_from_mask(
+                clothing_mask, target_h, target_w
+            )
+            sh_center = (0.5 * (sh_l[0] + sh_r[0]), 0.5 * (sh_l[1] + sh_r[1]))
+            sw = max(20.0, float(math.hypot(sh_r[0] - sh_l[0], sh_r[1] - sh_l[1])))
+
+        hip_center = (0.5 * (hip_l[0] + hip_r[0]), 0.5 * (hip_l[1] + hip_r[1]))
+        down_vec = np.array(
+            [hip_center[0] - sh_center[0], hip_center[1] - sh_center[1]], dtype=np.float32
+        )
+        raw_torso_h = float(np.linalg.norm(down_vec))
+        # Guard against degenerate/collapsed hip estimates on tight crops
+        min_torso_h = 0.95 * sw
+        if raw_torso_h < min_torso_h:
+            hips_estimated = True
+            est_th = self.config.closeup_torso_height_ratio * sw
+            down_vec = np.array([0.0, est_th], dtype=np.float32)
+            hip_center = (sh_center[0], sh_center[1] + est_th)
+            hip_l = (hip_center[0] - 0.42 * sw, hip_center[1])
+            hip_r = (hip_center[0] + 0.42 * sw, hip_center[1])
+            torso_h = est_th
+        else:
+            torso_h = raw_torso_h
+
+        u_right, v_down, tilt_deg = _build_local_frame(
+            sh_l, sh_r, down_vec, max_rot_deg=self.config.max_rotation_deg
+        )
+
+        # Compute aspect-preserving target width & height anchored to clothing_mask when available
+        hw = max(0.70 * sw, float(math.hypot(hip_r[0] - hip_l[0], hip_r[1] - hip_l[1])))
+        chest_center = (
+            sh_center[0] + 0.30 * (hip_center[0] - sh_center[0]),
+            sh_center[1] + 0.30 * (hip_center[1] - sh_center[1]),
+        )
+        waist_center = (
+            sh_center[0] + 0.82 * (hip_center[0] - sh_center[0]),
+            sh_center[1] + 0.82 * (hip_center[1] - sh_center[1]),
+        )
+
+        # Refine shoulder/waist width & hem vertical reach gently using Metwally's clothing_mask
+        mask_w_mid = 0.0
+        mask_y_bottom: float | None = None
+        if clothing_mask is not None and np.any(clothing_mask > 0):
+            mid_y = int(np.clip(round(0.5 * (sh_center[1] + hip_center[1])), 0, target_h - 1))
+            band = clothing_mask[max(0, mid_y - 8) : min(target_h, mid_y + 9), :]
+            xs_m = np.where(band > 0)[1]
+            if len(xs_m) >= 10:
+                cand_w = float(xs_m.max() - xs_m.min())
+                if 0.85 * sw <= cand_w <= 2.1 * sw:
+                    mask_w_mid = cand_w
+            ys_m = np.where(clothing_mask > 0)[0]
+            if len(ys_m) >= 20:
+                mask_y_bottom = float(ys_m.max())
+
+        ctype = garment.clothing_type
+        dst_pts = self._build_target_mesh(
+            ctype=ctype,
+            sh_center=np.array(sh_center, dtype=np.float32),
+            hip_center=np.array(hip_center, dtype=np.float32),
+            u_right=u_right,
+            v_down=v_down,
+            sw=sw,
+            hw=hw,
+            torso_h=torso_h,
+            kp=kp,
+            mask_w_mid=mask_w_mid,
+            mask_y_bottom=mask_y_bottom,
+        )
+
+        if apply_temporal_smoothing:
+            dst_pts = self._smoother.smooth(dst_pts)
+
+        # Canonical normalized keypoints [0..1]
+        inv_w = 1.0 / float(max(1, target_w))
+        inv_h = 1.0 / float(max(1, target_h))
+        kp_enriched = dict(kp)
+        kp_enriched.setdefault("shoulder_center", sh_center)
+        kp_enriched.setdefault("chest", chest_center)
+        kp_enriched.setdefault("waist", waist_center)
+        kp_enriched.setdefault("hip_center", hip_center)
+        kp_norm = {
+            k: (round(v[0] * inv_w, 6), round(v[1] * inv_h, 6)) for k, v in kp_enriched.items()
+        }
+
+        x1 = int(np.clip(math.floor(float(dst_pts[:, 0].min())), 0, target_w - 1))
+        y1 = int(np.clip(math.floor(float(dst_pts[:, 1].min())), 0, target_h - 1))
+        x2 = int(np.clip(math.ceil(float(dst_pts[:, 0].max())), 0, target_w - 1))
+        y2 = int(np.clip(math.ceil(float(dst_pts[:, 1].max())), 0, target_h - 1))
+
+        torso_anchors = {
+            "left_shoulder": sh_l,
+            "right_shoulder": sh_r,
+            "shoulder_center": sh_center,
+            "chest": chest_center,
+            "waist": waist_center,
+            "left_hip": hip_l,
+            "right_hip": hip_r,
+            "hip_center": hip_center,
+            "shoulder_width_px": round(sw, 2),
+            "torso_height_px": round(torso_h, 2),
+            "shoulder_tilt_deg": round(tilt_deg, 2),
+            "hips_estimated": hips_estimated,
+        }
+
+        return AlignmentGeometry(
+            target_height=target_h,
+            target_width=target_w,
+            clothing_type=ctype,
+            src_points=garment.control_points.copy(),
+            dst_points=dst_pts.astype(np.float32),
+            control_labels=list(garment.control_labels),
+            keypoints_px=kp_enriched,
+            keypoints_norm=kp_norm,
+            torso_anchors=torso_anchors,
+            shoulder_width_px=sw,
+            torso_height_px=torso_h,
+            shoulder_tilt_deg=tilt_deg,
+            hips_estimated=hips_estimated,
+            roi_bbox=(x1, y1, x2, y2),
+            valid=True,
+            notes=notes,
+        )
+
+    def _build_target_mesh(
+        self,
+        ctype: str,
+        sh_center: np.ndarray,
+        hip_center: np.ndarray,
+        u_right: np.ndarray,
+        v_down: np.ndarray,
+        sw: float,
+        hw: float,
+        torso_h: float,
+        kp: dict[str, tuple[float, float]],
+        mask_w_mid: float,
+        mask_y_bottom: float | None = None,
+    ) -> np.ndarray:
+        """Build 12 ordered target points (4 rows x 3 cols: left, center, right) matching garment anchors."""
+        cfg = self.config
+        if ctype == "Bottoms":
+            # Waist -> Hip -> Knee -> Ankle/Hem
+            leg_len = cfg.bottom_length_ratio * torso_h
+            if "left_ankle" in kp and "right_ankle" in kp:
+                ankle_y = 0.5 * (kp["left_ankle"][1] + kp["right_ankle"][1])
+                measured = ankle_y - hip_center[1]
+                if measured > 0.5 * torso_h:
+                    leg_len = measured
+            elif "left_knee" in kp and "right_knee" in kp:
+                knee_y = 0.5 * (kp["left_knee"][1] + kp["right_knee"][1])
+                measured = (knee_y - hip_center[1]) * 1.95
+                if measured > 0.5 * torso_h:
+                    leg_len = measured
+
+            w_top = max(hw * cfg.bottom_waist_expand_ratio, mask_w_mid * 0.95)
+            rows = [
+                (-cfg.bottom_waist_lift_ratio * torso_h, 0.5 * w_top),
+                (0.22 * leg_len, 0.54 * w_top),
+                (0.62 * leg_len, 0.52 * w_top),
+                (1.00 * leg_len, 0.50 * w_top),
+            ]
+            origin = hip_center
+        elif ctype == "Dresses":
+            w_sh = max(sw * cfg.top_shoulder_expand_ratio, mask_w_mid * 0.95)
+            w_waist = max(hw * cfg.top_waist_expand_ratio, mask_w_mid)
+            w_hem = max(hw * cfg.dress_hem_expand_ratio, w_waist * 1.15)
+            dress_len = torso_h * (1.0 + cfg.dress_hem_drop_ratio)
+            if "left_knee" in kp and "right_knee" in kp:
+                knee_y = 0.5 * (kp["left_knee"][1] + kp["right_knee"][1])
+                cand_len = (knee_y - sh_center[1]) * 1.18
+                if cand_len > torso_h * 1.2:
+                    dress_len = cand_len
+            rows = [
+                (0.05 * torso_h, 0.5 * w_sh),
+                (0.32 * torso_h, 0.52 * w_sh),
+                (0.86 * torso_h, 0.5 * w_waist),
+                (dress_len, 0.5 * w_hem),
+            ]
+            origin = sh_center
+        else:
+            # Tops / Outerwear / Other:
+            # Garment anchor row 0 is at 14% below top collar, so anchoring it at +0.07*torso_h
+            # places the garment collar & shoulder slope directly on the person's shoulder line.
+            w_sh = max(sw * cfg.top_shoulder_expand_ratio, mask_w_mid * 1.00)
+            w_chest = max(w_sh * 1.03, mask_w_mid * 1.06)
+            w_waist = max(hw * cfg.top_waist_expand_ratio, sw * 1.16, mask_w_mid * 0.98)
+            w_hem = max(w_waist * 1.02, hw * 1.22)
+
+            y_sh = 0.01 * torso_h
+            y_hem = torso_h + cfg.top_hem_drop_ratio * sw
+            # Ensure hem cleanly covers Metwally's upper clothing_mask bottom on close-ups
+            if mask_y_bottom is not None:
+                mask_reach = (mask_y_bottom - float(sh_center[1])) + 6.0
+                if torso_h * 0.85 <= mask_reach <= torso_h * 1.65:
+                    y_hem = max(y_hem, mask_reach)
+            y_chest = y_sh + 0.30 * (y_hem - y_sh)
+            y_waist = y_sh + 0.68 * (y_hem - y_sh)
+            rows = [
+                (y_sh, 0.5 * w_sh),
+                (y_chest, 0.5 * w_chest),
+                (y_waist, 0.5 * w_waist),
+                (y_hem, 0.5 * w_hem),
+            ]
+            origin = sh_center
+
+        pts: list[np.ndarray] = []
+        for y_off, half_w in rows:
+            center = origin + y_off * v_down
+            left = center - half_w * u_right
+            right = center + half_w * u_right
+            pts.extend([left, center, right])
+        return np.stack(pts, axis=0).astype(np.float32)

@@ -93,7 +93,13 @@ def _analyze_garment_structure(
     has_lower_pixels = (
         np.count_nonzero(clothes_mask[min(clothes_mask.shape[0] - 1, waist_hint_y) :, :]) >= 400
     )
-    lower_visible = has_lower_pose or (
+    has_hip_pose = bool(
+        keypoints_dict and ("left_hip" in keypoints_dict or "right_hip" in keypoints_dict)
+    )
+    # On half-body laptop shots where hips AND upper thighs/pants are visible below waist_hint_y,
+    # treat as two-region so upper_clothing_mask terminates cleanly at the true shirt hem (belt line).
+    half_body_with_pants = has_hip_pose and has_lower_pixels and (c_max >= waist_hint_y + 20)
+    lower_visible = has_lower_pose or half_body_with_pants or (
         has_lower_pixels
         and (
             person_over_head >= 4.05
@@ -128,9 +134,14 @@ def _analyze_garment_structure(
 
     search_y0 = c_min + int(0.28 * cloth_h)
     search_y1 = c_min + int(0.68 * cloth_h)
-    if keypoints_dict and ("left_hip" in keypoints_dict or "right_hip" in keypoints_dict):
-        search_y0 = max(search_y0, waist_hint_y - int(0.22 * cloth_h))
-        search_y1 = min(search_y1, waist_hint_y + int(0.15 * cloth_h))
+    if has_hip_pose:
+        # Anchor waist split tightly around Youssef's real hip landmarks so hoodie hems aren't cut short
+        # across the belly AND upper masks don't spill down over trousers on half-body webcam frames.
+        search_y0 = max(c_min + int(0.28 * cloth_h), waist_hint_y - int(0.08 * cloth_h))
+        search_y1 = min(c_max - 4, waist_hint_y + int(0.14 * cloth_h))
+        if search_y1 <= search_y0:
+            search_y0 = max(c_min + int(0.25 * cloth_h), min(waist_hint_y - 8, c_max - 12))
+            search_y1 = min(c_max - 2, max(search_y0 + 4, waist_hint_y + 12))
 
     best_y = int(np.clip(waist_hint_y, search_y0, max(search_y0 + 1, search_y1)))
     best_score = -1.0
@@ -146,7 +157,13 @@ def _analyze_garment_structure(
         edge_slice = gy[max(0, y - 1) : min(gy.shape[0], y + 2), :]
         mask_slice = cloth_bool[max(0, y - 1) : min(gy.shape[0], y + 2), :]
         row_edge = float(np.mean(edge_slice[mask_slice])) if np.any(mask_slice) else 0.0
-        score = cd + 0.35 * row_edge
+        # Slight anatomical preference toward pose hip hem so hoodie pockets don't hijack the waist split
+        pose_bonus = (
+            6.0 * float(np.exp(-0.5 * ((y - waist_hint_y) / max(12.0, 0.08 * cloth_h)) ** 2))
+            if has_hip_pose
+            else 0.0
+        )
+        score = cd + 0.35 * row_edge + pose_bonus
         if score > best_score:
             best_score = score
             best_y = y

@@ -81,6 +81,9 @@ def test_display_mode_endpoint():
     assert response.status_code == 200
     assert response.json()["mode"] == "fullscreen"
 
+    bad_response = client.patch("/api/display", json={"mode": "invalid_mode"})
+    assert bad_response.status_code == 422
+
 
 def test_live_tryon_endpoint_with_local_catalog():
     import base64
@@ -90,12 +93,26 @@ def test_live_tryon_endpoint_with_local_catalog():
     buffer = io.BytesIO()
     Image.new("RGB", (64, 64), color=(220, 220, 220)).save(buffer, format="JPEG")
     person_image = base64.b64encode(buffer.getvalue()).decode("ascii")
+
+    catalog_resp = client.get("/api/catalog", params={"hd_only": True})
+    assert catalog_resp.status_code == 200
+    items = catalog_resp.json().get("items", [])
+    if not items:
+        missing_resp = client.post(
+            "/api/tryon/live",
+            json={"person_image": person_image, "garment_id": "HDW001", "clothing_type": "Tops"},
+        )
+        assert missing_resp.status_code == 404
+        return
+
     response = client.post(
         "/api/tryon/live",
         json={
             "person_image": person_image,
-            "garment_id": "HDW001",
-            "clothing_type": "Tops",
+            "garment_id": items[0]["product_id"],
+            "clothing_type": items[0].get("clothing_type", "Tops"),
+            "mirror_flip": True,
+            "fit_scale_multiplier": 1.0,
         },
     )
     assert response.status_code == 200

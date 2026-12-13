@@ -214,18 +214,104 @@ def _normalize_mask_01(mask: np.ndarray | None, h: int, w: int) -> np.ndarray:
     return np.clip(m2, 0.0, 1.0).astype(np.float32)
 
 
+def _build_scoped_preserve_u8(
+    preserve_mask: np.ndarray | None,
+    h: int,
+    w: int,
+    clothing_type: str,
+    torso_anchors: dict[str, Any],
+    keypoints_resized: dict[str, tuple[float, float]],
+) -> np.ndarray:
+    """Keep face/hair/neck + hands (Tops) or face/hands/shoes (Bottoms), letting sleeves/legs cover bare limbs."""
+    if preserve_mask is None:
+        return np.zeros((h, w), dtype=np.uint8)
+    pr_f = _normalize_mask_01(preserve_mask, h, w)
+    if float(pr_f.max()) <= 0.05:
+        return np.zeros((h, w), dtype=np.uint8)
+    pr_u8 = (pr_f >= 0.5).astype(np.uint8) * 255
+
+    sh_c = torso_anchors.get("shoulder_center")
+    sw_px = float(torso_anchors.get("shoulder_width_px", 0.0))
+    kp_r = keypoints_resized or {}
+
+    if clothing_type != "Bottoms" and sh_c is not None and sw_px >= 16.0:
+        keep_pr = np.zeros((h, w), dtype=np.uint8)
+        # 1. Head / face / hair / upper neck strictly above collarbone
+        head_y_max = int(np.clip(round(float(sh_c[1]) - 0.08 * sw_px), 0, h))
+        keep_pr[:head_y_max, :] = 255
+        # 2. Protect palms & fingers strictly beyond wrists (never blocking long sleeves on bare forearms)
+        hand_r = max(6, int(round(0.18 * sw_px)))
+        for side in ("left", "right"):
+            wr = kp_r.get(f"{side}_wrist")
+            el = kp_r.get(f"{side}_elbow")
+            if wr is not None:
+                hx, hy = float(wr[0]), float(wr[1])
+                if el is not None:
+                    vx, vy = hx - float(el[0]), hy - float(el[1])
+                    vlen = max(1e-3, float(np.hypot(vx, vy)))
+                    hx += (vx / vlen) * (0.55 * hand_r)
+                    hy += (vy / vlen) * (0.55 * hand_r)
+                cv2.circle(keep_pr, (int(round(hx)), int(round(hy))), hand_r, 255, thickness=-1)
+        return cv2.bitwise_and(pr_u8, keep_pr)
+
+    if clothing_type == "Bottoms":
+        hip_c = torso_anchors.get("hip_center")
+        if hip_c is not None and sw_px >= 16.0:
+            keep_pr = np.zeros((h, w), dtype=np.uint8)
+            keep_pr[: int(np.clip(round(float(hip_c[1]) + 0.05 * sw_px), 0, h)), :] = 255
+            hand_r = max(6, int(round(0.20 * sw_px)))
+            for side in ("left", "right"):
+                wr = kp_r.get(f"{side}_wrist")
+                el = kp_r.get(f"{side}_elbow")
+                if wr is not None:
+                    hx, hy = float(wr[0]), float(wr[1])
+                    if el is not None:
+                        vx, vy = hx - float(el[0]), hy - float(el[1])
+                        vlen = max(1e-3, float(np.hypot(vx, vy)))
+                        hx += (vx / vlen) * (0.45 * hand_r)
+                        hy += (vy / vlen) * (0.45 * hand_r)
+                    cv2.circle(keep_pr, (int(round(hx)), int(round(hy))), hand_r, 255, thickness=-1)
+            ankles = [kp_r[k][1] for k in ("left_ankle", "right_ankle") if k in kp_r]
+            if ankles:
+                shoe_y = int(np.clip(round(min(ankles) - 0.04 * sw_px), 0, h))
+                keep_pr[shoe_y:, :] = 255
+            return cv2.bitwise_and(pr_u8, keep_pr)
+
+    return pr_u8
+
+
 def pack_refiner_tensors(
     request: TryOnInferenceRequest,
     input_size: int,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Pack standardized TryOnInferenceRequest into 10-channel input `(10, S, S)` + `(wp_01, wp_a)`."""
     s = int(input_size)
+    h0, w0 = request.person_image.shape[:2]
+    clothing_type = str(request.garment_metadata.get("clothing_type", "Tops") or "Tops")
+
+    # Use scoped preserve mask (excluding bare forearms/shins) so UNet generates uniform long sleeves/legs!
+    scoped_pr_full = _build_scoped_preserve_u8(
+        request.preserve_mask,
+        h0,
+        w0,
+        clothing_type=clothing_type,
+        torso_anchors=request.torso_anchors,
+        keypoints_resized=request.keypoints_resized,
+    )
+
     ag_rgb = cv2.resize(request.agnostic_image, (s, s), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
     wp_rgb = cv2.resize(request.aligned_garment_rgb, (s, s), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
     wp_a = _normalize_mask_01(request.aligned_garment_alpha, s, s)
     ag_m = _normalize_mask_01(request.clothing_mask, s, s)
-    pr_m = _normalize_mask_01(request.preserve_mask, s, s)
+    pr_m = _normalize_mask_01(scoped_pr_full, s, s)
     pe_m = _normalize_mask_01(request.person_mask, s, s)
+
+    # Extend neutral gray agnostic fill across the entire new garment footprint (excluding face/neck/hands)
+    # so short-sleeve -> long-sleeve transitions NEVER create a two-tone brightness step at the bicep!
+    extra_cover = np.clip(wp_a * (1.0 - pr_m), 0.0, 1.0)
+    ag_union = np.maximum(ag_m, extra_cover)
+    fill_w = np.clip(extra_cover * (1.0 - ag_m), 0.0, 1.0)[:, :, None]
+    ag_rgb = ag_rgb * (1.0 - fill_w) + 0.5 * fill_w
 
     ag_norm = ag_rgb.transpose(2, 0, 1) * 2.0 - 1.0
     wp_norm = wp_rgb.transpose(2, 0, 1) * 2.0 - 1.0
@@ -236,7 +322,7 @@ def pack_refiner_tensors(
             ag_norm,
             wp_norm,
             wp_a[None, :, :],
-            ag_m[None, :, :],
+            ag_union[None, :, :],
             pr_m[None, :, :],
             pe_m[None, :, :],
         ],
@@ -405,60 +491,15 @@ class TryOnRefinerVTONModel(BaseVTONModel):
 
         clothing_type = str(request.garment_metadata.get("clothing_type", "Tops") or "Tops")
 
-        if float(pr_f.max()) > 0.05:
-            pr_u8 = (pr_f >= 0.5).astype(np.uint8) * 255
-            # Allow long sleeves to cleanly cover bare forearms (e.g. trying a winter sweater over a t-shirt)
-            # while unconditionally preserving head/face/hair/neck, hands/palms, and shoes/lower-legs!
-            sh_c = request.torso_anchors.get("shoulder_center")
-            sw_px = float(request.torso_anchors.get("shoulder_width_px", 0.0))
-            if clothing_type != "Bottoms" and sh_c is not None and sw_px >= 16.0:
-                keep_pr = np.zeros((h, w), dtype=np.uint8)
-                # 1. Head / face / hair / upper neck strictly above collarbone
-                head_y_max = int(np.clip(round(float(sh_c[1]) - 0.08 * sw_px), 0, h))
-                keep_pr[:head_y_max, :] = 255
-                # 2. Protect palms & fingers strictly beyond wrists (never erasing sleeves on bare forearms)
-                hand_r = max(6, int(round(0.18 * sw_px)))
-                kp_r = request.keypoints_resized or {}
-                for side in ("left", "right"):
-                    wr = kp_r.get(f"{side}_wrist")
-                    el = kp_r.get(f"{side}_elbow")
-                    if wr is not None:
-                        hx, hy = float(wr[0]), float(wr[1])
-                        if el is not None:
-                            vx, vy = hx - float(el[0]), hy - float(el[1])
-                            vlen = max(1e-3, float(np.hypot(vx, vy)))
-                            hx += (vx / vlen) * (0.55 * hand_r)
-                            hy += (vy / vlen) * (0.55 * hand_r)
-                        cv2.circle(keep_pr, (int(round(hx)), int(round(hy))), hand_r, 255, thickness=-1)
-                pr_u8 = cv2.bitwise_and(pr_u8, keep_pr)
-            elif clothing_type == "Bottoms":
-                # Keep face, hands, and shoes/feet protected while letting full-length pants cover bare shins
-                hip_c = request.torso_anchors.get("hip_center")
-                kp_r = request.keypoints_resized or {}
-                if hip_c is not None and sw_px >= 16.0:
-                    keep_pr = np.zeros((h, w), dtype=np.uint8)
-                    # Above hips (upper body / hands / face)
-                    keep_pr[: int(np.clip(round(float(hip_c[1]) + 0.05 * sw_px), 0, h)), :] = 255
-                    # Protect palms/hands hanging alongside thighs
-                    hand_r = max(6, int(round(0.20 * sw_px)))
-                    for side in ("left", "right"):
-                        wr = kp_r.get(f"{side}_wrist")
-                        el = kp_r.get(f"{side}_elbow")
-                        if wr is not None:
-                            hx, hy = float(wr[0]), float(wr[1])
-                            if el is not None:
-                                vx, vy = hx - float(el[0]), hy - float(el[1])
-                                vlen = max(1e-3, float(np.hypot(vx, vy)))
-                                hx += (vx / vlen) * (0.45 * hand_r)
-                                hy += (vy / vlen) * (0.45 * hand_r)
-                            cv2.circle(keep_pr, (int(round(hx)), int(round(hy))), hand_r, 255, thickness=-1)
-                    # Protect shoes/feet below ankles
-                    ankles = [kp_r[k][1] for k in ("left_ankle", "right_ankle") if k in kp_r]
-                    if ankles:
-                        shoe_y = int(np.clip(round(min(ankles) - 0.04 * sw_px), 0, h))
-                        keep_pr[shoe_y:, :] = 255
-                    pr_u8 = cv2.bitwise_and(pr_u8, keep_pr)
-
+        pr_u8 = _build_scoped_preserve_u8(
+            request.preserve_mask,
+            h,
+            w,
+            clothing_type=clothing_type,
+            torso_anchors=request.torso_anchors,
+            keypoints_resized=request.keypoints_resized,
+        )
+        if np.any(pr_u8):
             k_pr = max(3, min(3, int(self.config.preserve_mask_dilate_px)) | 1)
             pr_u8 = cv2.dilate(pr_u8, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_pr, k_pr)))
             pr_soft = cv2.GaussianBlur(pr_u8.astype(np.float32) / 255.0, (5, 5), 1.0)
@@ -489,9 +530,42 @@ class TryOnRefinerVTONModel(BaseVTONModel):
             np.clip(cv2.GaussianBlur(edit_zone, (3, 3), 0.8), 0.0, 1.0),
             wa_full,
         ).astype(np.float32)
-        a3 = effective_alpha[:, :, None]
+
+        # Cleanly erase small protruding old-garment edges (e.g. baggy Dashiki wings / oversized collar tips)
+        # sticking out outside the new fitted garment without ever touching face, neck, or hands!
+        base_person = request.person_image
+        if clothing_type != "Bottoms" and request.clothing_mask is not None:
+            cm_bin = request.clothing_mask >= 128
+            cm_area = int(np.count_nonzero(cm_bin))
+            if cm_area >= 400:
+                leftover = cm_bin & (effective_alpha < 0.15) & (pr_u8 == 0)
+                if request.preserve_mask is not None:
+                    leftover = leftover & (request.preserve_mask < 128)
+                lo_area = int(np.count_nonzero(leftover))
+                if 20 <= lo_area <= int(0.32 * cm_area):
+                    lo_u8 = leftover.astype(np.uint8) * 255
+                    lo_u8 = cv2.dilate(lo_u8, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+                    if request.preserve_mask is not None:
+                        lo_u8[request.preserve_mask >= 128] = 0
+                    lo_u8[effective_alpha >= 0.45] = 0
+                    if np.any(lo_u8):
+                        ys_l, xs_l = np.where(lo_u8 > 0)
+                        py0, py1 = max(0, int(ys_l.min()) - 14), min(h, int(ys_l.max()) + 15)
+                        px0, px1 = max(0, int(xs_l.min()) - 14), min(w, int(xs_l.max()) + 15)
+                        base_person = request.person_image.copy()
+                        base_person[py0:py1, px0:px1] = cv2.inpaint(
+                            request.person_image[py0:py1, px0:px1],
+                            lo_u8[py0:py1, px0:px1],
+                            inpaintRadius=5,
+                            flags=cv2.INPAINT_TELEA,
+                        )
+                        # Mark cleaned leftover strip inside effective_alpha so TryOnCompositor carries it to HD!
+                        lo_soft = cv2.GaussianBlur(lo_u8.astype(np.float32) / 255.0, (5, 5), 1.0)
+                        effective_alpha = np.maximum(effective_alpha, lo_soft * 0.92).astype(np.float32)
+
+        a3 = np.minimum(effective_alpha, wa_full)[:, :, None]
         tryon_rgb = np.clip(
-            request.person_image.astype(np.float32) * (1.0 - a3) + synth_full * a3,
+            base_person.astype(np.float32) * (1.0 - a3) + synth_full * a3,
             0.0,
             255.0,
         ).astype(np.uint8)

@@ -431,15 +431,15 @@ def extract_garment_parts(
                 return float(lr[0]), float(lr[1]), float(yi)  # outer, inner, y
             return float(rr[1]), float(rr[0]), float(yi)  # outer, inner, y
 
-        # Pelvis mask (top down to crotch + 9% overlap)
+        # Pelvis mask (top down to crotch + 12% overlap for zero inner-thigh gap)
         yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-        overlap_y = max(8.0, 0.08 * gh)
+        overlap_y = max(10.0, 0.11 * gh)
         pelvis_w = np.clip((crotch_y + overlap_y - yy) / max(6.0, 0.06 * gh), 0.0, 1.0)
 
-        # Left & Right leg masks (start smoothly above crotch so hips never crack when stepping wide)
+        # Left & Right leg masks (start smoothly above crotch so hips/inner thighs never crack)
         leg_top_fade = np.clip((yy - (crotch_y - overlap_y)) / max(6.0, 0.07 * gh), 0.0, 1.0)
-        left_side = np.clip((crotch_x + 3.0 - xx) / 4.0, 0.0, 1.0)
-        right_side = np.clip((xx - (crotch_x - 3.0)) / 4.0, 0.0, 1.0)
+        left_side = np.clip((crotch_x + 6.0 - xx) / 5.0, 0.0, 1.0)
+        right_side = np.clip((xx - (crotch_x - 6.0)) / 5.0, 0.0, 1.0)
         left_leg_w = leg_top_fade * left_side
         right_leg_w = leg_top_fade * right_side
 
@@ -517,64 +517,66 @@ def extract_garment_parts(
         tx_r = float(np.median([m[1] for _, _, m, _ in tri_rows]))
         torso_w = max(16.0, tx_r - tx_l)
         torso_cx = 0.5 * (tx_l + tx_r)
-        y_armpit = y0 + 0.34 * gh
+        y_armpit = y0 + 0.36 * gh
 
-        # Measure sleeve geometry at shoulder (0.16), elbow (0.55), wrist cuff (bottom tri_row)
+        # Measure full outer garment edges at shoulder (0.14), bicep (0.24), elbow (0.56), wrist cuff (bottom)
         a_u8 = alpha_bin.astype(np.uint8) * 255
-        sh_lx, sh_rx, y_sh = _row_span(a_u8, 0.16, x0, x1)
-        el_lx, el_rx, y_el = _row_span(a_u8, 0.55, x0, x1)
+        sh_lx, sh_rx, y_sh = _row_span(a_u8, 0.14, x0, x1)
+        bi_lx, bi_rx, y_bi = _row_span(a_u8, 0.24, x0, x1)
+        el_lx, el_rx, y_el = _row_span(a_u8, 0.56, x0, x1)
         wr_y_i, l_wr_run, _, r_wr_run = tri_rows[-1]
         y_wr = float(wr_y_i)
 
-        # Build clean angled shoulder-cap seam:
-        # Below y_armpit: vertical cut along x = tx_l (left) and x = tx_r (right)
-        # Above y_armpit: smooth diagonal seam from armpit up toward shoulder cap so rotating sleeves NEVER crack!
+        # Build clean anatomical seam:
+        # - Torso keeps the ENTIRE full shoulder-to-shoulder top cap [sh_lx..sh_rx] above armpit
+        #   so collar + BOTH shoulders render in one continuous gap-free piece, tapering into [tx_l..tx_r] at armpit!
+        # - Sleeves stay strictly outside [tx_l..tx_r] below armpit and extend generously inward behind
+        #   the torso shoulder cap above armpit so rotating arms NEVER create a seam crack or shoulder gap.
         yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-        above_t = np.clip((y_armpit - yy) / max(10.0, y_armpit - y0), 0.0, 1.0)
+        above_t = np.clip((y_armpit - yy) / max(10.0, y_armpit - y_sh), 0.0, 1.0)
 
-        # Torso mask: straight walls [tx_l..tx_r] below armpit, gently widening slightly at top shoulder cap
-        t_left_edge = tx_l - above_t * (0.10 * torso_w)
-        t_right_edge = tx_r + above_t * (0.10 * torso_w)
+        t_left_edge = tx_l + above_t * (sh_lx - tx_l)
+        t_right_edge = tx_r + above_t * (sh_rx - tx_r)
         feather_px = max(5.0, 0.025 * torso_w)
         torso_w_mask = np.clip((xx - (t_left_edge - feather_px)) / (2.0 * feather_px), 0.0, 1.0) * np.clip(
             ((t_right_edge + feather_px) - xx) / (2.0 * feather_px), 0.0, 1.0
         )
 
-        # Left sleeve mask: x <= tx_l below armpit, extending smoothly INWARD over shoulder joint above armpit
-        ls_cut_x = tx_l + above_t * (0.20 * torso_w)
+        # Sleeves overlap slightly inside tx_l/tx_r below armpit and well behind shoulder cap above armpit
+        ls_cut_x = tx_l + above_t * (0.24 * torso_w)
         ls_w_mask = np.clip((ls_cut_x + feather_px - xx) / (2.0 * feather_px), 0.0, 1.0)
 
-        # Right sleeve mask: x >= tx_r below armpit, extending smoothly INWARD over shoulder joint above armpit
-        rs_cut_x = tx_r - above_t * (0.20 * torso_w)
+        rs_cut_x = tx_r - above_t * (0.24 * torso_w)
         rs_w_mask = np.clip((xx - (rs_cut_x - feather_px)) / (2.0 * feather_px), 0.0, 1.0)
 
-        # Torso 12-pt mesh (4 rows x 3 cols strictly on the inner torso!)
-        torso_pts: list[list[float]] = []
-        for frac, pad_scale in ((0.14, 0.08), (0.38, 0.0), (0.70, 0.0), (0.96, 0.0)):
+        # Torso 12-pt mesh: full shoulder cap at row 0, tapering into straight torso walls at rows 1..3
+        torso_pts: list[list[float]] = [
+            [sh_lx, y_sh],
+            [torso_cx, y_sh],
+            [sh_rx, y_sh],
+        ]
+        for frac in (0.38, 0.70, 0.96):
             yi = y0 + frac * gh
-            lx_i = tx_l - pad_scale * torso_w
-            rx_i = tx_r + pad_scale * torso_w
-            torso_pts.extend([[lx_i, yi], [torso_cx, yi], [rx_i, yi]])
+            torso_pts.extend([[tx_l, yi], [torso_cx, yi], [tx_r, yi]])
 
-        # Left sleeve 6-pt bone mesh: shoulder_cap (2) -> elbow (2) -> wrist cuff (2)
+        # Sleeves 6-pt bone meshes: level horizontal pairs (bicep -> elbow -> wrist) — zero parallelogram ballooning!
         ls_pts = np.array(
             [
-                [sh_lx, y_sh],
-                [tx_l + 0.06 * torso_w, y_armpit],
+                [bi_lx, y_bi],
+                [tx_l + 0.12 * torso_w, y_bi],
                 [el_lx, y_el],
-                [tx_l, y_el],
+                [tx_l + 0.02 * torso_w, y_el],
                 [float(l_wr_run[0]), y_wr],
                 [float(l_wr_run[1]), y_wr],
             ],
             dtype=np.float32,
         )
-        # Right sleeve 6-pt bone mesh: shoulder_cap (2) -> elbow (2) -> wrist cuff (2)
         rs_pts = np.array(
             [
-                [sh_rx, y_sh],
-                [tx_r - 0.06 * torso_w, y_armpit],
+                [bi_rx, y_bi],
+                [tx_r - 0.12 * torso_w, y_bi],
                 [el_rx, y_el],
-                [tx_r, y_el],
+                [tx_r - 0.02 * torso_w, y_el],
                 [float(r_wr_run[1]), y_wr],
                 [float(r_wr_run[0]), y_wr],
             ],

@@ -215,11 +215,13 @@ class VirtualTryOnEngine:
         self._ai_model: Any | None = None
         self._ai_load_error: str | None = None
 
-        # Active session selection
+        # Active session selection & static-photo cache
         self._lock = threading.RLock()
         self._active_top_id: str | None = None
         self._active_bottom_id: str | None = None
         self._last_live_ctype: str | None = None
+        self._static_cv_cache: dict[tuple[int, int, int], Any] = {}
+        self._static_ip_cache: dict[tuple[int, int, int, str], dict[str, Any]] = {}
         self._smoothed_fps: float = 14.0
         self._last_frame_t: float | None = None
         self._last_status: dict[str, Any] = {
@@ -470,8 +472,22 @@ class VirtualTryOnEngine:
 
             # 1. Stage 01 — Computer Vision (Human Detection + Pose + Tracking)
             t_cv0 = time.perf_counter()
-            fp = self._fp_live if live_mode else self._fp_static
-            cv_res = fp.process_frame(frame_bgr)
+            static_sig: tuple[int, int, int] | None = None
+            if live_mode:
+                cv_res = self._fp_live.process_frame(frame_bgr)
+            else:
+                # Lightweight deterministic fingerprint for static studio photo reuse (avoids redundant 230ms loops)
+                static_sig = (
+                    frame_bgr.shape[0],
+                    frame_bgr.shape[1],
+                    int(frame_bgr[::32, ::32].sum()),
+                )
+                cv_res = self._static_cv_cache.get(static_sig)
+                if cv_res is None:
+                    cv_res = self._fp_static.process_frame(frame_bgr)
+                    if len(self._static_cv_cache) >= 8:
+                        self._static_cv_cache.clear()
+                    self._static_cv_cache[static_sig] = cv_res
             cv_ms = (time.perf_counter() - t_cv0) * 1000.0
 
             orig_rgb, kp_dict = cv_res.to_handoff_tuple()
@@ -495,7 +511,7 @@ class VirtualTryOnEngine:
                     live_fps=round(self._smoothed_fps, 1),
                 )
 
-            # 2. Stage 02 — Image Processing (Async 256x256 in live mode, Sync 512x512 on static photos)
+            # 2. Stage 02 — Image Processing (Async 256x256 in live mode, Cached Sync 512x512 on static photos)
             t_ip0 = time.perf_counter()
             primary_ctype = "Bottoms" if (eff_bottom is not None and eff_top is None) else "Tops"
             if live_mode:
@@ -512,11 +528,18 @@ class VirtualTryOnEngine:
                     work_size=self.config.work_resolution,
                 )
             else:
-                ip_out = self._ip_static.process_cv_result(
-                    cv_res,
-                    segmentation_method="mediapipe",
-                    catalog_clothing_type=primary_ctype,
-                )
+                assert static_sig is not None
+                ip_key = (*static_sig, primary_ctype)
+                ip_out = self._static_ip_cache.get(ip_key)
+                if ip_out is None:
+                    ip_out = self._ip_static.process_cv_result(
+                        cv_res,
+                        segmentation_method="mediapipe",
+                        catalog_clothing_type=primary_ctype,
+                    )
+                    if len(self._static_ip_cache) >= 16:
+                        self._static_ip_cache.clear()
+                    self._static_ip_cache[ip_key] = ip_out
             ip_ms = (time.perf_counter() - t_ip0) * 1000.0
 
             # 3. Stage 04 Alignment/Warping + Stage 03 AI Models + Stage 04 Rendering

@@ -540,28 +540,29 @@ class GarmentAligner:
             vl_pfx = "left" if mp_left_is_viewer_left else "right"
             vr_pfx = "right" if mp_left_is_viewer_left else "left"
 
-            # 1. Tailored inner torso mesh (stays strictly fitted regardless of how wide arms open!)
-            y_hem = torso_h + 0.02 * sw
+            # 1. Tailored full-shoulder torso mesh (covers collar + both shoulders cleanly in one piece!)
+            y_hem = torso_h + 0.05 * sw
             if mask_y_bottom is not None:
                 mask_reach = (mask_y_bottom - float(sh_center[1])) + 2.0
-                if (torso_h - 0.05 * sw) <= mask_reach <= (torso_h + 0.10 * sw):
-                    y_hem = 0.5 * y_hem + 0.5 * mask_reach
+                # Allow longer hems on static photos when user wears a long tunic/shirt underneath
+                if (torso_h - 0.04 * sw) <= mask_reach <= (torso_h + 0.22 * sw):
+                    y_hem = max(y_hem, mask_reach)
 
-            y_collar_top = -0.26 * sw
+            y_collar_top = -0.30 * sw
             if mask_y_top is not None:
                 cand_top = mask_y_top - float(sh_center[1])
-                if -0.34 * sw <= cand_top <= -0.14 * sw:
-                    # Only lift neckline upward to cover taller collars; never push it down exposing shoulders
+                if -0.36 * sw <= cand_top <= -0.16 * sw:
                     y_collar_top = min(y_collar_top, cand_top)
             if "nose" in kp:
                 nose_off = float(kp["nose"][1]) - float(sh_center[1])
-                y_collar_top = max(y_collar_top, nose_off + 0.46 * abs(nose_off))
+                y_collar_top = max(y_collar_top, nose_off + 0.42 * abs(nose_off))
 
             span = max(torso_h, y_hem - y_collar_top)
-            torso_w = max(sw * 1.12, hw * 1.32)
+            torso_w = max(sw * 1.16, hw * 1.36)
+            sh_cap_w = max(sw * 1.34, torso_w * 1.10)
             t_rows = [
-                (y_collar_top + 0.14 * span, 0.5 * torso_w * 1.06),
-                (y_collar_top + 0.38 * span, 0.5 * torso_w * 1.00),
+                (y_collar_top + 0.14 * span, 0.5 * sh_cap_w),
+                (y_collar_top + 0.38 * span, 0.5 * torso_w * 1.02),
                 (y_collar_top + 0.70 * span, 0.5 * torso_w * 0.98),
                 (y_collar_top + 0.96 * span, 0.5 * torso_w * 0.98),
             ]
@@ -571,9 +572,6 @@ class GarmentAligner:
                 torso_dst_list.extend([c - half_w * u_right, c, c + half_w * u_right])
             torso_dst = np.stack(torso_dst_list, axis=0).astype(np.float32)
 
-            # Anchor shoulder joints & armpits cleanly to torso edges so sleeves never tear open
-            armpit_l = torso_dst[3]  # row 1 left
-            armpit_r = torso_dst[5]  # row 1 right
             sh_cap_l = np.array(sh_l, dtype=np.float32)
             sh_cap_r = np.array(sh_r, dtype=np.float32)
 
@@ -586,9 +584,9 @@ class GarmentAligner:
                 )
             ]
 
-            for viewer_side, pfx, sh_pt, armpit_pt, sign_out in (
-                ("left", vl_pfx, sh_cap_l, armpit_l, -1.0),
-                ("right", vr_pfx, sh_cap_r, armpit_r, 1.0),
+            for viewer_side, pfx, sh_pt, sign_out in (
+                ("left", vl_pfx, sh_cap_l, -1.0),
+                ("right", vr_pfx, sh_cap_r, 1.0),
             ):
                 part = garment.parts[f"{viewer_side}_sleeve"]
                 el_raw = kp.get(f"{pfx}_elbow")
@@ -597,7 +595,7 @@ class GarmentAligner:
                 if el_raw is not None:
                     el_pt = np.array(el_raw, dtype=np.float32)
                 else:
-                    el_pt = sh_pt + 0.52 * torso_h * v_down + (sign_out * 0.14 * sw) * u_right
+                    el_pt = sh_pt + 0.52 * torso_h * v_down + (sign_out * 0.12 * sw) * u_right
 
                 if wr_raw is not None:
                     wr_pt = np.array(wr_raw, dtype=np.float32)
@@ -607,26 +605,28 @@ class GarmentAligner:
 
                 # Stop cuff right at wrist bone (leave palm & fingers uncovered)
                 cuff_pt = el_pt + 0.94 * (wr_pt - el_pt)
+                bi_pt = sh_pt + 0.14 * (el_pt - sh_pt)
                 d_up = self._unit_vec(el_pt - sh_pt, v_down)
                 d_lo = self._unit_vec(cuff_pt - el_pt, d_up)
                 n_up = self._outward_perp(d_up, viewer_side)
                 n_lo = self._outward_perp(d_lo, viewer_side)
                 n_el = self._unit_vec(n_up + n_lo, n_up)
 
-                # Scale sleeve radii proportionally to shoulder width (adapts automatically to kids & adults)
-                r_sh = 0.25 * sw
-                r_el = 0.21 * sw
-                r_wr = 0.17 * sw
+                # Slim, anatomically tailored sleeve taper (flush with shoulder cap — zero ballooning!)
+                r_bi_out = 0.18 * sw
+                r_bi_in = 0.20 * sw
+                r_el = 0.16 * sw
+                r_wr = 0.135 * sw
 
-                dst_sh_out = sh_pt + r_sh * n_up - 0.14 * sw * v_down
-                dst_sh_in = armpit_pt - (sign_out * 0.06 * sw) * u_right
+                dst_bi_out = bi_pt + r_bi_out * n_up
+                dst_bi_in = bi_pt - r_bi_in * n_up
                 dst_el_out = el_pt + r_el * n_el
                 dst_el_in = el_pt - r_el * n_el
                 dst_wr_out = cuff_pt + r_wr * n_lo
                 dst_wr_in = cuff_pt - r_wr * n_lo
 
                 sleeve_dst = np.stack(
-                    [dst_sh_out, dst_sh_in, dst_el_out, dst_el_in, dst_wr_out, dst_wr_in],
+                    [dst_bi_out, dst_bi_in, dst_el_out, dst_el_in, dst_wr_out, dst_wr_in],
                     axis=0,
                 ).astype(np.float32)
 
@@ -661,10 +661,10 @@ class GarmentAligner:
                     leg_len = measured
 
             # 1. Pelvis / Waistband (6 pts: waist 3 + crotch/hip 3)
-            w_waist = max(hw * 1.50, sw * 1.00)
-            w_pelvis = max(hw * 1.62, sw * 1.06)
+            w_waist = max(hw * 1.54, sw * 1.02)
+            w_pelvis = max(hw * 1.66, sw * 1.08)
             waist_c = hip_center - 0.14 * torso_h * v_down
-            crotch_c = hip_center + 0.22 * leg_len * v_down
+            crotch_c = hip_center + 0.24 * leg_len * v_down
 
             pelvis_l = crotch_c - 0.5 * w_pelvis * u_right
             pelvis_r = crotch_c + 0.5 * w_pelvis * u_right
@@ -697,7 +697,9 @@ class GarmentAligner:
                 kn_raw = kp.get(f"{pfx}_knee")
                 an_raw = kp.get(f"{pfx}_ankle")
 
-                thigh_center = 0.5 * (pelvis_out + crotch_c)
+                # Slight 5% inward overlap across crotch midline eliminates any inner-thigh gap
+                crotch_in = crotch_c - (sign_out * 0.05 * hw) * u_right
+                thigh_center = 0.5 * (pelvis_out + crotch_in)
                 if kn_raw is not None:
                     kn_pt = np.array(kn_raw, dtype=np.float32)
                 else:
@@ -717,9 +719,9 @@ class GarmentAligner:
                 n_lo = self._outward_perp(d_lo, viewer_side)
                 n_kn = self._unit_vec(n_up + n_lo, n_up)
 
-                # Scale pant-leg widths proportionally to hip/shoulder width (works for both adults & kids!)
-                r_kn = max(0.35 * hw, 0.22 * sw)
-                r_an = max(0.28 * hw, 0.18 * sw)
+                # Generous tailored pant-leg width covering underlying jeans cleanly (adults & kids!)
+                r_kn = max(0.39 * hw, 0.24 * sw)
+                r_an = max(0.30 * hw, 0.19 * sw)
 
                 dst_kn_out = kn_pt + r_kn * n_kn
                 dst_kn_in = kn_pt - r_kn * n_kn
@@ -727,7 +729,7 @@ class GarmentAligner:
                 dst_an_in = hem_pt - r_an * n_lo
 
                 leg_dst = np.stack(
-                    [pelvis_out, crotch_c, dst_kn_out, dst_kn_in, dst_an_out, dst_an_in],
+                    [pelvis_out, crotch_in, dst_kn_out, dst_kn_in, dst_an_out, dst_an_in],
                     axis=0,
                 ).astype(np.float32)
 

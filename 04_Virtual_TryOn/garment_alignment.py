@@ -505,20 +505,41 @@ class GarmentAligner:
             origin = sh_center
         else:
             # Tops / Outerwear / Other:
-            # 1. Anchor garment torso width strictly to the anatomical skeleton (sw + natural ease)
-            #    and scale each of the 4 rows by the garment's OWN contour width ratio (g_row_widths / g_waist).
-            #    This guarantees zero bell-shaped waist flare over hanging arms!
-            g_waist_ref = max(8.0, 0.5 * (g_row_widths[2] + g_row_widths[3]))
-            row_ratios = [float(np.clip(gw / g_waist_ref, 0.78, 1.58)) for gw in g_row_widths]
+            # Distinguish long-sleeve garments (sleeves extend down through rows 2-3, so row2 >= 0.92*row0)
+            # from short-sleeve garments (row2 is waist-only, narrower than shoulder-sleeve row0).
+            is_long_sleeve = g_row_widths[2] >= 0.92 * g_row_widths[0]
 
-            # Skeleton-driven chest/torso fit width (natural full fit with gentle shoulder-to-hip taper)
-            torso_fit_w = max(sw * 1.32, hw * 1.48)
-            hip_taper = float(np.clip((hw / max(sw, 1.0)) / 0.76, 0.94, 1.06))
+            if is_long_sleeve:
+                # Preserve exact 1:1 natural sweatshirt/sweater/jacket silhouette scaled cleanly to shoulders,
+                # and align forearm/wrist cuffs snugly to Youssef's real elbows & wrists (no extra cuff flare).
+                g_sh_ref = max(8.0, g_row_widths[0])
+                scale_x = (sw * 1.38) / g_sh_ref
+                w_sh = g_row_widths[0] * scale_x
+                w_chest = g_row_widths[1] * scale_x
+                w_waist = g_row_widths[2] * scale_x
+                w_hem = g_row_widths[3] * scale_x
 
-            w_sh = torso_fit_w * max(row_ratios[0], 1.12)
-            w_chest = torso_fit_w * row_ratios[1]
-            w_waist = torso_fit_w * row_ratios[2] * hip_taper
-            w_hem = torso_fit_w * row_ratios[3] * hip_taper
+                if "left_elbow" in kp and "right_elbow" in kp:
+                    el_l, el_r = _order_left_right(kp["left_elbow"], kp["right_elbow"])
+                    elbow_span = float(math.hypot(el_r[0] - el_l[0], el_r[1] - el_l[1]))
+                    target_mid = float(np.clip(elbow_span * 1.20, sw * 1.34, sw * 1.85))
+                    w_chest = max(w_chest, target_mid * 0.95)
+                    w_waist = float(np.clip(w_waist, target_mid * 0.96, target_mid * 1.08))
+                if "left_wrist" in kp and "right_wrist" in kp:
+                    wr_l, wr_r = _order_left_right(kp["left_wrist"], kp["right_wrist"])
+                    wrist_span = float(math.hypot(wr_r[0] - wr_l[0], wr_r[1] - wr_l[1]))
+                    target_bot = float(np.clip(wrist_span * 1.14, sw * 1.28, sw * 1.78))
+                    w_hem = float(np.clip(w_hem, target_bot * 0.95, target_bot * 1.05))
+            else:
+                # Short-sleeve polo / t-shirt: anchor torso width strictly to skeleton (never flaring waist)
+                g_waist_ref = max(8.0, 0.5 * (g_row_widths[2] + g_row_widths[3]))
+                row_ratios = [float(np.clip(gw / g_waist_ref, 0.78, 1.58)) for gw in g_row_widths]
+                torso_fit_w = max(sw * 1.32, hw * 1.48)
+                hip_taper = float(np.clip((hw / max(sw, 1.0)) / 0.76, 0.94, 1.06))
+                w_sh = torso_fit_w * max(row_ratios[0], 1.12)
+                w_chest = torso_fit_w * row_ratios[1]
+                w_waist = torso_fit_w * row_ratios[2] * hip_taper
+                w_hem = torso_fit_w * row_ratios[3] * hip_taper
 
             # 2. Vertical fit: anchor top collar at base of neck and hem right at the true belt/hip hem
             y_hem = torso_h + 0.20 * sw

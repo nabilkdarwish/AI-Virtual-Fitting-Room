@@ -1,5 +1,41 @@
 [
   {
+    "product_id": "HDM_W01",
+    "product_name": "Olive Green Heavyweight Winter Crewneck Sweatshirt",
+    "target_category": "Men",
+    "clothing_type": "Tops",
+    "sub_category": "Topwear",
+    "article_type": "Sweatshirts",
+    "color": "Olive Green",
+    "is_hd": true,
+    "dataset_source": "HD_Winter_Studio",
+    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM_W01.png"
+  },
+  {
+    "product_id": "HDM_W02",
+    "product_name": "Navy Blue Rib-Knit Winter Pullover Sweater",
+    "target_category": "Men",
+    "clothing_type": "Tops",
+    "sub_category": "Topwear",
+    "article_type": "Sweaters",
+    "color": "Navy Blue",
+    "is_hd": true,
+    "dataset_source": "HD_Winter_Studio",
+    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM_W02.png"
+  },
+  {
+    "product_id": "HDM_W03",
+    "product_name": "Burgundy Waffle-Knit Long-Sleeve Winter Shirt",
+    "target_category": "Men",
+    "clothing_type": "Tops",
+    "sub_category": "Topwear",
+    "article_type": "Tshirts",
+    "color": "Burgundy",
+    "is_hd": true,
+    "dataset_source": "HD_Winter_Studio",
+    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM_W03.png"
+  },
+  {
     "product_id": "HDM001",
     "product_name": "VITON-HD Studio Piece HDM001",
     "target_category": "Men",

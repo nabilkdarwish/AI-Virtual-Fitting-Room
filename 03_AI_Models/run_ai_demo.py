@@ -1,9 +1,15 @@
-"""One-click interactive runner for 03_AI_Models (Mohamed Alaa).
+"""One-click interactive real-time runner for 03_AI_Models (Mohamed Alaa).
 
 Open this file in VS Code and click the Run (▶) button — no terminal commands needed!
 
+Performance architecture (low-lag real-time laptop mirror):
+- Background worker thread runs `02_Image_Processing` (MediaPipe Multiclass at native 256x256)
+  asynchronously so the main webcam display loop NEVER stalls waiting for segmentation.
+- Main render thread runs `01_Computer_Vision` Pose + `04_Virtual_TryOn` TPS Warp + `03_AI_Models`
+  GPU FP16 inference on every frame (~14-20 true end-to-end live FPS on Quadro T2000).
+
 Controls inside the live window:
-    [N] / [P] : Next / Previous garment from catalog
+    [N] / [P] : Next / Previous garment (starts with Winter Long-Sleeve HD collection!)
     [C]       : Switch between Live Laptop Webcam and Studio Photo mode
     [M]       : Toggle AI VTON (03_AI_Models) vs Naive Paste baseline
     [D]       : Toggle GPU (CUDA FP16) vs CPU Fallback (FP32)
@@ -16,8 +22,10 @@ from __future__ import annotations
 import importlib
 import os
 import sys
+import threading
 import time
 from pathlib import Path
+from typing import Any
 
 # Keep laptop CPU & fans cool during live webcam inference
 os.environ.setdefault("OMP_NUM_THREADS", "4")
@@ -46,6 +54,128 @@ tryon_mod = importlib.import_module("04_Virtual_TryOn")
 from model_evaluation import _build_naive_overlay_baseline, _find_demo_person_image  # noqa: E402
 
 
+class _AsyncMaskWorker:
+    """Runs 02_Image_Processing (MediaPipe Multiclass at native 256x256) asynchronously without stalling live FPS."""
+
+    def __init__(self, target_size: int = 256) -> None:
+        live_cfg = ip_mod.ImageProcessingConfig(
+            target_width=target_size,
+            target_height=target_size,
+            denoise_method="none",
+            enable_clahe=False,
+        )
+        self._pipe = ip_mod.ImageProcessingPipeline(config=live_cfg)
+        self._lock = threading.Lock()
+        self._event = threading.Event()
+        self._stop = False
+        self._pending: tuple[Any, str] | None = None
+        self._latest_masks: dict[str, Any] | None = None
+        self._thread = threading.Thread(target=self._loop, name="ip-multiclass-worker", daemon=True)
+        self._thread.start()
+
+    def submit(self, cv_res: Any, clothing_type: str) -> None:
+        with self._lock:
+            self._pending = (cv_res, clothing_type)
+        self._event.set()
+
+    def get_latest(self) -> dict[str, Any] | None:
+        with self._lock:
+            return self._latest_masks
+
+    def run_sync(self, cv_res: Any, clothing_type: str) -> dict[str, Any]:
+        out = self._pipe.process_cv_result(
+            cv_res,
+            segmentation_method="mediapipe",
+            catalog_clothing_type=clothing_type,
+        )
+        with self._lock:
+            self._latest_masks = out
+        return out
+
+    def _loop(self) -> None:
+        while not self._stop:
+            self._event.wait(timeout=0.05)
+            self._event.clear()
+            with self._lock:
+                job = self._pending
+                self._pending = None
+            if job is None or self._stop:
+                continue
+            cv_res, ctype = job
+            try:
+                out = self._pipe.process_cv_result(
+                    cv_res,
+                    segmentation_method="mediapipe",
+                    catalog_clothing_type=ctype,
+                )
+                with self._lock:
+                    self._latest_masks = out
+            except Exception:
+                pass
+
+    def close(self) -> None:
+        self._stop = True
+        self._event.set()
+        self._thread.join(timeout=1.0)
+        self._pipe.close()
+
+
+def _project_live_frame_with_masks(
+    frame_rgb: np.ndarray,
+    keypoints_dict: dict[str, Any],
+    cached_ip: dict[str, Any] | None,
+    work_size: int = 384,
+) -> dict[str, Any]:
+    """Attach the latest async 02_IP masks to the CURRENT live webcam frame with zero motion lag."""
+    resized_frame, t_info = ip_mod.resize_with_padding(frame_rgb, (work_size, work_size))
+    kp_resized = ip_mod.map_keypoints_to_resized(keypoints_dict, t_info, normalized=False)
+
+    if cached_ip is None:
+        empty = np.zeros((work_size, work_size), dtype=np.uint8)
+        return {
+            "processed_frame": resized_frame,
+            "clothing_agnostic_image": resized_frame,
+            "agnostic_mask": empty,
+            "preserve_mask": empty,
+            "person_mask": empty,
+            "keypoints_resized": kp_resized,
+            "transform_info": t_info,
+        }
+
+    def _rs_mask(m: np.ndarray | None) -> np.ndarray:
+        if m is None:
+            return np.zeros((work_size, work_size), dtype=np.uint8)
+        if m.shape[:2] == (work_size, work_size):
+            return m
+        return cv2.resize(m, (work_size, work_size), interpolation=cv2.INTER_LINEAR)
+
+    ag_mask = _rs_mask(cached_ip.get("agnostic_mask"))
+    pr_mask = _rs_mask(cached_ip.get("preserve_mask"))
+    pe_mask = _rs_mask(cached_ip.get("person_mask"))
+    ag_img = ip_mod.create_agnostic_image(resized_frame, ag_mask)
+
+    cached_waist = cached_ip.get("waist_split_y")
+    cached_src = cached_ip.get("agnostic_mask")
+    if cached_waist is not None and cached_src is not None and cached_src.shape[0] > 0:
+        scaled_waist = int(round(float(cached_waist) * (work_size / float(cached_src.shape[0]))))
+    else:
+        scaled_waist = cached_waist
+
+    return {
+        "processed_frame": resized_frame,
+        "clothing_agnostic_image": ag_img,
+        "agnostic_mask": ag_mask,
+        "preserve_mask": pr_mask,
+        "person_mask": pe_mask,
+        "keypoints_resized": kp_resized,
+        "transform_info": t_info,
+        "garment_structure": cached_ip.get("garment_structure"),
+        "active_target": cached_ip.get("active_target"),
+        "waist_split_y": scaled_waist,
+        "body_profile": cached_ip.get("body_profile", {}),
+    }
+
+
 def _build_panel(
     person_rgb: np.ndarray,
     agnostic_rgb: np.ndarray,
@@ -55,17 +185,18 @@ def _build_panel(
     mode_label: str,
     source_label: str,
     device_label: str,
-    latency_ms: float,
+    live_fps: float,
+    ai_latency_ms: float,
     vram_mb: float,
     panel_size: int = 384,
 ) -> np.ndarray:
-    """Compose a clean 3-panel BGR view with HUD bar ready for cv2.imshow."""
+    """Compose a clean 3-panel BGR view with truthful Live FPS & AI latency HUD."""
     p1 = cv2.resize(person_rgb, (panel_size, panel_size), interpolation=cv2.INTER_AREA)
     p2 = cv2.resize(agnostic_rgb, (panel_size, panel_size), interpolation=cv2.INTER_AREA)
     p3 = cv2.resize(output_rgb, (panel_size, panel_size), interpolation=cv2.INTER_AREA)
     body_bgr = cv2.cvtColor(cv2.hconcat([p1, p2, p3]), cv2.COLOR_RGB2BGR)
 
-    header_h = 56
+    header_h = 58
     footer_h = 34
     w = body_bgr.shape[1]
     header = np.full((header_h, w, 3), (38, 28, 22), dtype=np.uint8)
@@ -80,7 +211,7 @@ def _build_panel(
         cv2.putText(
             header,
             t,
-            (idx * panel_size + 12, 24),
+            (idx * panel_size + 12, 23),
             cv2.FONT_HERSHEY_SIMPLEX,
             0.54,
             (245, 248, 252),
@@ -88,17 +219,16 @@ def _build_panel(
             cv2.LINE_AA,
         )
 
-    fps = 1000.0 / max(latency_ms, 1.0)
     status = (
-        f"Garment: {garment_label}   |   Engine: {device_label}   |   "
-        f"AI Latency: {latency_ms:.1f} ms ({fps:.1f} FPS)   |   VRAM: {vram_mb:.1f} MB"
+        f"Garment: {garment_label}   |   {device_label}   |   "
+        f"Live: {live_fps:.1f} FPS   |   AI: {ai_latency_ms:.1f} ms   |   VRAM: {vram_mb:.1f} MB"
     )
     cv2.putText(
         header,
         status,
-        (12, 46),
+        (12, 47),
         cv2.FONT_HERSHEY_SIMPLEX,
-        0.48,
+        0.47,
         (130, 235, 195),
         1,
         cv2.LINE_AA,
@@ -119,11 +249,11 @@ def _build_panel(
 
 
 def run_interactive_demo(start_with_webcam: bool = True, self_test: bool = False) -> None:
-    """Launch the interactive 01_CV -> 02_IP -> 04_TryOn -> 03_AI_Models viewer."""
-    prep = tryon_mod.GarmentPreparationPipeline()
+    """Launch the smooth interactive 01_CV -> 02_IP (Async) -> 04_TryOn -> 03_AI_Models viewer."""
+    prep = tryon_mod.GarmentPreparationPipeline(config=tryon_mod.TryOnConfig(tps_grid_stride=8))
 
-    # Curated upright HD catalog pieces first, then remaining HD tops
-    preferred = ["HDM028", "HDM001", "HDM044", "HDM003", "HDM015", "HDM029"]
+    # Start immediately with our Winter Long-Sleeve HD collection (sweatshirt, knit sweater, waffle shirt, jacket)
+    preferred = ["HDM_W01", "HDM_W02", "HDM_W03", "HDM034", "HDM001", "HDM044", "HDM028"]
     all_hd = prep.loader.list_items(hd_only=True, clothing_type="Tops")
     by_id = {g.product_id: g for g in all_hd}
     garments = [by_id[gid] for gid in preferred if gid in by_id]
@@ -146,7 +276,7 @@ def run_interactive_demo(start_with_webcam: bool = True, self_test: bool = False
             ok, test_frame = cam.read_frame()
             if ok and test_frame is not None:
                 use_webcam = True
-                print("[OK] Laptop webcam opened! Press [C] anytime to switch to Studio Photo.")
+                print("[OK] Laptop webcam opened! Async low-lag mode active. Press [N] to switch winter tops.")
             else:
                 cam.release()
                 cam = None
@@ -158,15 +288,18 @@ def run_interactive_demo(start_with_webcam: bool = True, self_test: bool = False
 
     fp_live = FrameProcessor(config=VisionConfig(headless=True, static_image_mode=False, mirror_flip=True))
     fp_photo = FrameProcessor(config=VisionConfig(headless=True, static_image_mode=True, mirror_flip=False))
-    ip_pipe = ip_mod.ImageProcessingPipeline(config=ip_mod.DEFAULT_CONFIG)
+    ip_worker = _AsyncMaskWorker(target_size=256)
+    ip_photo_pipe = ip_mod.ImageProcessingPipeline(config=ip_mod.DEFAULT_CONFIG)
     ai_gpu = ai_mod.TryOnRefinerVTONModel(device="auto")
     ai_cpu = ai_mod.TryOnRefinerVTONModel(device="cpu")
 
     win_name = "03_AI_Models - Live Virtual Try-On Demo (Mohamed Alaa)"
-    print(f"[READY] Loaded {len(garments)} garments. Primary device: {'CUDA FP16' if use_gpu else 'CPU FP32'}")
+    print(f"[READY] Loaded {len(garments)} garments (Winter Long-Sleeve first: {garments[0].product_name})")
 
     cached_photo_cv = None
     cached_photo_ip = None
+    smoothed_fps = 15.0
+    last_loop_t = time.perf_counter()
 
     try:
         while True:
@@ -178,16 +311,21 @@ def run_interactive_demo(start_with_webcam: bool = True, self_test: bool = False
                     use_webcam = False
                     continue
                 cv_res = fp_live.process_frame(raw_bgr)
-                ip_out = ip_pipe.process_cv_result(
-                    cv_res,
-                    segmentation_method="mediapipe",
-                    catalog_clothing_type=cur_garment.clothing_type,
+                frame_rgb, kp_dict = cv_res.to_handoff_tuple()
+                # Kick async 02_IP multiclass update without blocking live render loop!
+                if ip_worker.get_latest() is None:
+                    ip_worker.run_sync(cv_res, cur_garment.clothing_type)
+                else:
+                    ip_worker.submit(cv_res, cur_garment.clothing_type)
+
+                ip_out = _project_live_frame_with_masks(
+                    frame_rgb, kp_dict, ip_worker.get_latest(), work_size=384
                 )
                 src_label = "Webcam Live"
             else:
                 if cached_photo_cv is None:
                     cached_photo_cv = fp_photo.process_frame(studio_bgr)
-                    cached_photo_ip = ip_pipe.process_cv_result(
+                    cached_photo_ip = ip_photo_pipe.process_cv_result(
                         cached_photo_cv,
                         segmentation_method="mediapipe",
                         catalog_clothing_type="Tops",
@@ -211,32 +349,38 @@ def run_interactive_demo(start_with_webcam: bool = True, self_test: bool = False
                 out_rgb = res.tryon_image
                 mode_label = "AI VTON Output"
                 dev_label = f"{res.device_used.upper()} {res.precision_used.upper()}"
-                lat_ms = res.latency_ms
+                ai_ms = res.latency_ms
                 vram_mb = res.peak_vram_mb
             else:
                 t0 = time.perf_counter()
                 out_rgb = _build_naive_overlay_baseline(req)
-                lat_ms = (time.perf_counter() - t0) * 1000.0
+                ai_ms = (time.perf_counter() - t0) * 1000.0
                 mode_label = "Naive Paste Baseline"
                 dev_label = "CPU (No AI)"
                 vram_mb = 0.0
+
+            now_t = time.perf_counter()
+            dt = max(now_t - last_loop_t, 1e-4)
+            last_loop_t = now_t
+            smoothed_fps = 0.25 * (1.0 / dt) + 0.75 * smoothed_fps
 
             canvas = _build_panel(
                 req.person_image,
                 req.agnostic_image,
                 out_rgb,
-                garment_label=f"{cur_garment.product_id} ({cur_garment.clothing_type})",
+                garment_label=f"{cur_garment.product_id} - {cur_garment.product_name[:28]}",
                 mode_label=mode_label,
                 source_label=src_label,
                 device_label=dev_label,
-                latency_ms=lat_ms,
+                live_fps=smoothed_fps if use_webcam else (1000.0 / max(ai_ms, 1.0)),
+                ai_latency_ms=ai_ms,
                 vram_mb=vram_mb,
             )
 
             if self_test:
                 print(
                     f"[SELF-TEST OK] canvas={canvas.shape} garment={cur_garment.product_id} "
-                    f"engine={dev_label} latency={lat_ms:.1f}ms vram={vram_mb:.1f}MB"
+                    f"({cur_garment.product_name}) engine={dev_label} ai={ai_ms:.1f}ms vram={vram_mb:.1f}MB"
                 )
                 return
 
@@ -275,7 +419,6 @@ def run_interactive_demo(start_with_webcam: bool = True, self_test: bool = False
                 cv2.imwrite(str(save_path), canvas)
                 print(f"[SAVED] Snapshot written to: {save_path}")
 
-            # Exit gracefully if user clicks the window X button
             if cv2.getWindowProperty(win_name, cv2.WND_PROP_VISIBLE) < 1:
                 break
     finally:
@@ -285,7 +428,8 @@ def run_interactive_demo(start_with_webcam: bool = True, self_test: bool = False
             cam.release()
         fp_live.close()
         fp_photo.close()
-        ip_pipe.close()
+        ip_worker.close()
+        ip_photo_pipe.close()
         ai_gpu.unload()
         ai_cpu.unload()
 

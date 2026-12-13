@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 BACKEND_DIR = Path(__file__).resolve().parent
@@ -13,21 +13,52 @@ FRONTEND_DIR = MODULE_DIR / "frontend"
 SNAPSHOTS_DIR = MODULE_DIR / "snapshots"
 
 
+def _env_int(name: str, default: int, lo: int, hi: int) -> int:
+    """Read an integer environment variable safely (bad values fall back to `default`)."""
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        val = int(raw.strip())
+    except ValueError:
+        return default
+    return val if lo <= val <= hi else default
+
+
+def _default_cors_origins() -> tuple[str, ...]:
+    port = _env_int("VFR_PORT", 8000, 1, 65535)
+    return (
+        f"http://127.0.0.1:{port}",
+        f"http://localhost:{port}",
+        "http://127.0.0.1:5173",  # optional Vite dev server
+        "http://localhost:5173",
+    )
+
+
 @dataclass(frozen=True)
 class AppConfig:
     """Immutable runtime settings for the Virtual Fitting Room web backend."""
 
     app_title: str = "AI Virtual Fitting Room"
-    app_version: str = "1.0.0"
+    app_version: str = "1.1.0"
     host: str = os.environ.get("VFR_HOST", "127.0.0.1")
-    port: int = int(os.environ.get("VFR_PORT", "8000"))
+    port: int = _env_int("VFR_PORT", 8000, 1, 65535)
+
+    # Only these browser origins may call the API (the UI itself is served same-origin).
+    cors_origins: tuple[str, ...] = field(default_factory=_default_cors_origins)
 
     # Laptop webcam capture settings (gentle on CPU/GPU)
-    camera_index: int = int(os.environ.get("VFR_CAMERA_INDEX", "0"))
+    camera_index: int = _env_int("VFR_CAMERA_INDEX", 0, 0, 9)
+    camera_fallback_indices: tuple[int, ...] = (0, 1, 2)
     camera_width: int = 640
     camera_height: int = 480
+    camera_max_read_failures: int = 30  # ~1 s of failed reads -> reopen / fall back
     target_stream_fps: float = 20.0
     jpeg_quality: int = 86
+
+    # Upload limits
+    max_upload_bytes: int = 15 * 1024 * 1024
+    max_upload_side_px: int = 960
 
     # Default selections
     default_top_id: str = "HDM_W01"

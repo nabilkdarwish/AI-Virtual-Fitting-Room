@@ -6,7 +6,7 @@ import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -27,9 +27,14 @@ except ImportError:
     from websocket_manager import WebSocketManager
 
 
-def create_app(config: AppConfig = DEFAULT_APP_CONFIG, *, lazy_engine: bool = False) -> FastAPI:
+def create_app(
+    config: AppConfig = DEFAULT_APP_CONFIG,
+    *,
+    lazy_engine: bool = False,
+    service: LiveMirrorService | None = None,
+) -> FastAPI:
     """Create and configure the unified Virtual Fitting Room FastAPI application."""
-    service = LiveMirrorService(config=config, lazy_engine=lazy_engine)
+    mirror_service = service or LiveMirrorService(config=config, lazy_engine=lazy_engine)
     ws_manager = WebSocketManager()
 
     @asynccontextmanager
@@ -37,7 +42,7 @@ def create_app(config: AppConfig = DEFAULT_APP_CONFIG, *, lazy_engine: bool = Fa
         try:
             yield
         finally:
-            service.close()
+            mirror_service.close()
 
     app = FastAPI(
         title=config.app_title,
@@ -46,15 +51,15 @@ def create_app(config: AppConfig = DEFAULT_APP_CONFIG, *, lazy_engine: bool = Fa
     )
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=list(config.cors_origins),
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
     )
 
-    app.state.mirror_service = service
+    app.state.mirror_service = mirror_service
     app.state.ws_manager = ws_manager
-    app.include_router(create_api_router(service, ws_manager))
+    app.include_router(create_api_router(mirror_service, ws_manager))
 
     frontend_dir = Path(config.frontend_dir)
     src_dir = frontend_dir / "src"
@@ -63,7 +68,10 @@ def create_app(config: AppConfig = DEFAULT_APP_CONFIG, *, lazy_engine: bool = Fa
 
     @app.get("/", include_in_schema=False)
     async def serve_index() -> FileResponse:
-        return FileResponse(str(frontend_dir / "index.html"))
+        index_path = frontend_dir / "index.html"
+        if not index_path.is_file():
+            raise HTTPException(status_code=404, detail="Frontend index.html not found.")
+        return FileResponse(str(index_path))
 
     return app
 

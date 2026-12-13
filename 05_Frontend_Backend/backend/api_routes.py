@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 from typing import Any
 
 from fastapi import APIRouter, File, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
@@ -142,11 +143,9 @@ def create_api_router(service: LiveMirrorService, ws_manager: WebSocketManager) 
     async def update_view(req: ViewConfigRequest) -> dict[str, Any]:
         updates = {k: v for k, v in req.model_dump().items() if v is not None}
         try:
-            state = service.sessions.update(**updates)
+            state = service.update_view(**updates)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        service._last_static_render_key = None
-        service._wake_event.set()
         await ws_manager.broadcast("state", state)
         return state
 
@@ -161,8 +160,12 @@ def create_api_router(service: LiveMirrorService, ws_manager: WebSocketManager) 
     @router.post("/api/tryon/upload")
     async def upload_photo(file: UploadFile = File(...)) -> dict[str, Any]:
         raw = await file.read()
-        if not raw or len(raw) > 15 * 1024 * 1024:
-            raise HTTPException(status_code=400, detail="Please upload a valid image under 15 MB.")
+        max_bytes = service.config.max_upload_bytes
+        if not raw or len(raw) > max_bytes:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Please upload a valid image under {max_bytes // (1024 * 1024)} MB.",
+            )
         try:
             state = service.set_uploaded_photo(raw)
         except ValueError as exc:
@@ -172,7 +175,10 @@ def create_api_router(service: LiveMirrorService, ws_manager: WebSocketManager) 
 
     @router.post("/api/session/snapshot")
     async def save_snapshot() -> dict[str, Any]:
-        snap = service.capture_snapshot()
+        try:
+            snap = await asyncio.to_thread(service.capture_snapshot)
+        except (ValueError, OSError, RuntimeError) as exc:
+            raise HTTPException(status_code=500, detail=f"Snapshot failed: {exc}") from exc
         await ws_manager.broadcast("snapshot", snap)
         return snap
 
@@ -189,18 +195,22 @@ def create_api_router(service: LiveMirrorService, ws_manager: WebSocketManager) 
 
     # ---- Voice Control ----
 
+    @router.get("/api/voice/commands")
+    async def list_voice_commands() -> dict[str, Any]:
+        return {"commands": service.voice.supported_commands()}
+
     @router.post("/api/voice/command")
     async def voice_command(req: VoiceCommandRequest) -> dict[str, Any]:
-        result = service.execute_voice_command(req.transcript)
+        result = await asyncio.to_thread(service.execute_voice_command, req.transcript)
         await ws_manager.broadcast("voice", result)
         return result
 
     # ---- Video Stream (MJPEG) & Single Frame ----
 
     @router.get("/api/stream/video")
-    def stream_video() -> StreamingResponse:
+    async def stream_video() -> StreamingResponse:
         return StreamingResponse(
-            service.iter_mjpeg_frames(),
+            service.mjpeg_stream(),
             media_type="multipart/x-mixed-replace; boundary=frame",
             headers={
                 "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
@@ -209,8 +219,11 @@ def create_api_router(service: LiveMirrorService, ws_manager: WebSocketManager) 
         )
 
     @router.get("/api/stream/frame")
-    def get_single_frame() -> Response:
-        jpg = service.get_latest_jpeg()
+    async def get_single_frame() -> Response:
+        try:
+            jpg = await asyncio.to_thread(service.get_latest_jpeg)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
         return Response(
             content=jpg,
             media_type="image/jpeg",
@@ -221,35 +234,43 @@ def create_api_router(service: LiveMirrorService, ws_manager: WebSocketManager) 
 
     @router.websocket("/ws/session")
     async def ws_session(ws: WebSocket) -> None:
-        await ws_manager.connect(ws)
+        if not await ws_manager.connect(ws):
+            return
+        push_task: asyncio.Task[None] | None = None
         try:
-            await ws.send_json({"type": "state", "payload": service.sessions.snapshot()})
+            if not await ws_manager.send(ws, "state", service.sessions.snapshot()):
+                return
 
             async def _telemetry_pusher() -> None:
                 while True:
                     await asyncio.sleep(0.5)
-                    await ws.send_json({"type": "telemetry", "payload": service.sessions.snapshot()})
+                    if not await ws_manager.send(ws, "telemetry", service.sessions.snapshot()):
+                        break
 
             push_task = asyncio.create_task(_telemetry_pusher())
-            try:
-                while True:
-                    msg = await ws.receive_json()
-                    action = str(msg.get("type", "")).strip().lower()
-                    if action == "voice" and msg.get("transcript"):
-                        res = service.execute_voice_command(str(msg["transcript"]))
-                        await ws_manager.broadcast("voice", res)
-                    elif action == "split" and "split_ratio" in msg:
-                        state = service.sessions.update(split_ratio=float(msg["split_ratio"]))
-                        service._last_static_render_key = None
-                        service._wake_event.set()
+            while True:
+                msg = await ws.receive_json()
+                if not isinstance(msg, dict):
+                    continue
+                action = str(msg.get("type", "")).strip().lower()
+                if action == "voice" and msg.get("transcript"):
+                    res = await asyncio.to_thread(service.execute_voice_command, str(msg["transcript"]))
+                    await ws_manager.broadcast("voice", res)
+                elif action == "split" and "split_ratio" in msg:
+                    try:
+                        state = service.update_view(split_ratio=msg["split_ratio"])
                         await ws_manager.broadcast("state", state)
-                    elif action == "ping":
-                        await ws.send_json({"type": "pong", "payload": {}})
-            finally:
-                push_task.cancel()
+                    except ValueError as exc:
+                        await ws_manager.send(ws, "error", {"detail": str(exc)})
+                elif action == "ping":
+                    await ws_manager.send(ws, "pong", {})
         except WebSocketDisconnect:
             pass
         finally:
+            if push_task is not None:
+                push_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await push_task
             await ws_manager.disconnect(ws)
 
     return router

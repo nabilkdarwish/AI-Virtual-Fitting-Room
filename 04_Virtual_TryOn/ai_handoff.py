@@ -36,7 +36,7 @@ except ImportError:
 class AIModelInputBundle:
     """Typed payload handed off to 03_AI_Models (Mohamed Alaa) for VTON inference & evaluation."""
 
-    # Aligned & flat garment outputs (from Nabil — 04_Virtual_TryOn)
+    # aligned & flat garment outputs (from Nabil - 04_Virtual_TryOn)
     aligned_garment_rgb: np.ndarray  # uint8 (H, W, 3) RGB aligned to person torso
     aligned_garment_rgba: np.ndarray  # uint8 (H, W, 4) RGBA aligned to person torso
     aligned_garment_mask: np.ndarray  # uint8 (H, W) binary 0/255
@@ -44,7 +44,7 @@ class AIModelInputBundle:
     garment_rgb: np.ndarray  # uint8 (hg, wg, 3) clean isolated flat garment RGB
     garment_mask: np.ndarray  # uint8 (hg, wg) clean isolated flat garment mask 0/255
 
-    # Body keypoints & torso geometry (from Youssef 01_CV aligned into 02_IP space by Nabil)
+    # body keypoints & torso geometry (from Youssef 01_CV aligned into 02_IP space by Nabil)
     keypoints_resized: dict[str, tuple[float, float]]
     keypoints_normalized: dict[str, tuple[float, float]]
     torso_anchors: dict[str, Any]
@@ -52,7 +52,7 @@ class AIModelInputBundle:
     warp_mode: str
     garment_metadata: dict[str, Any] = field(default_factory=dict)
 
-    # Person / agnostic / mask outputs (from Mohamed Metwally — 02_Image_Processing, when provided)
+    # person / agnostic / mask outputs (from Mohamed Metwally - 02_Image_Processing, when provided)
     person_image: np.ndarray | None = None
     agnostic_image: np.ndarray | None = None
     clothing_mask: np.ndarray | None = None
@@ -68,7 +68,7 @@ class AIModelInputBundle:
     def to_dict(self) -> dict[str, Any]:
         """Serialize to the flat dictionary contract expected by 03_AI_Models.model_interface."""
         return {
-            # From 02_Image_Processing (Mohamed Metwally)
+            # from 02_Image_Processing (Mohamed Metwally)
             "person_image": self.person_image,
             "agnostic_image": self.agnostic_image,
             "clothing_mask": self.clothing_mask,
@@ -79,7 +79,7 @@ class AIModelInputBundle:
             "waist_split_y": self.waist_split_y,
             "body_profile": self.body_profile,
             "transform_info": self.transform_info,
-            # From 04_Virtual_TryOn (Nabil) + 01_Computer_Vision (Youssef)
+            # from 04_Virtual_TryOn (Nabil) + 01_Computer_Vision (Youssef)
             "aligned_garment_rgb": self.aligned_garment_rgb,
             "aligned_garment_rgba": self.aligned_garment_rgba,
             "aligned_garment_mask": self.aligned_garment_mask,
@@ -155,7 +155,7 @@ class GarmentPreparationPipeline:
         loaded = self.loader.load(garment, clothing_type=clothing_type)
         resolved_ctype = clothing_type or loaded.clothing_type
 
-        # Resolve 02_Image_Processing output if caller did not pass it already
+        # resolve 02_Image_Processing output if caller did not pass it already
         if ip_output is None and frame_or_cv_result is not None:
             if str(PROJECT_ROOT) not in sys.path:
                 sys.path.insert(0, str(PROJECT_ROOT))
@@ -181,7 +181,7 @@ class GarmentPreparationPipeline:
                 raise ValueError("ip_output must contain 'processed_frame' or 'person_image'.")
             target_h, target_w = person_img.shape[:2]
             active_mask = ip_output.get("agnostic_mask", ip_output.get("clothing_mask"))
-            # Prefer already-resized keypoints from 02_Image_Processing; fallback to projecting raw keypoints
+            # prefer already-resized keypoints from 02_Image_Processing; fallback to projecting raw keypoints
             kp_resized = ip_output.get("keypoints_resized")
             if kp_resized:
                 kp_src = kp_resized

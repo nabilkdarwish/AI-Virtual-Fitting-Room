@@ -35,8 +35,8 @@ class GarmentItem:
 
     product_id: str
     product_name: str
-    target_category: str  # Men | Women | Boys | Girls
-    clothing_type: str  # Tops | Bottoms | Dresses | Other
+    target_category: str  # men | Women | Boys | Girls
+    clothing_type: str  # tops | Bottoms | Dresses | Other
     article_type: str
     color: str
     image_path: Path
@@ -73,7 +73,7 @@ class GarmentPart:
     rgba: np.ndarray  # uint8 (h, w, 4) soft-feathered sub-part in full garment canvas coords
     control_points: np.ndarray  # float32 (K, 2) ordered anchor points for TPS warping
     z_order: int = 0
-    premul_rgba: np.ndarray | None = None  # Cached float32 premultiplied RGBA for fast live TPS remap
+    premul_rgba: np.ndarray | None = None  # cached float32 premultiplied RGBA for fast live TPS remap
 
 
 @dataclass
@@ -83,8 +83,8 @@ class LoadedGarment:
     rgba: np.ndarray  # uint8 (h, w, 4) RGBA
     rgb: np.ndarray  # uint8 (h, w, 3) RGB on neutral background
     alpha_mask: np.ndarray  # uint8 (h, w) 0..255
-    clothing_type: str  # Tops | Bottoms | Dresses | Other
-    anchors: dict[str, tuple[float, float]]  # Canonical pixel (x, y) anchor points in rgba space
+    clothing_type: str  # tops | Bottoms | Dresses | Other
+    anchors: dict[str, tuple[float, float]]  # canonical pixel (x, y) anchor points in rgba space
     control_points: np.ndarray  # float32 (N, 2) ordered mesh control points for warping
     control_labels: list[str]
     metadata: dict[str, Any] = field(default_factory=dict)
@@ -113,7 +113,7 @@ def normalize_clothing_type(clothing_type: str | None, article_type: str = "") -
     raw = " ".join((clothing_type or "").strip().casefold().replace("_", " ").replace("-", " ").split())
     art = " ".join(article_type.strip().casefold().replace("_", " ").replace("-", " ").split())
 
-    # Resolve specific article_type BEFORE broad label so mislabeled catalog rows never fit wrong slots.
+    # resolve specific article_type BEFORE broad label so mislabeled catalog rows never fit wrong slots.
     if art in {
         "jeans",
         "trousers",
@@ -306,7 +306,7 @@ def _isolate_rgb_background_to_rgba(rgb: np.ndarray, clothing_type: str = "Tops"
 
     edges = cv2.Canny(cv2.GaussianBlur(gray_s, (5, 5), 0), 7, 22)
     edges = cv2.dilate(edges, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)), iterations=1)
-    # Bridge small contour breaks on pale Tops, but NEVER close across the narrow gap between pant legs!
+    # bridge small contour breaks on pale Tops
     barrier_raw = (edges > 0) | (grad_mag > (6.0 if is_white_on_white else 9.0))
     if clothing_type == "Bottoms":
         has_barrier = barrier_raw
@@ -323,7 +323,7 @@ def _isolate_rgb_background_to_rgba(rgb: np.ndarray, clothing_type: str = "Tops"
     if clothing_type != "Bottoms" and is_white_on_white:
         flat_wall = (dist_min < 2.5) & (local_std < 1.1) & (~has_barrier)
     elif clothing_type != "Bottoms" and (center_chroma_p75 < 14.0 or center_surf_p50 < 26.0):
-        # Pale/white/ivory Tops on studio grey or beige walls: stay strictly inside wall band & respect edges!
+        # pale/white/ivory Tops on studio grey or beige walls: stay strictly inside wall band & respect edges.
         flat_wall = ((dist_min < 7.5) & (local_std < 2.0) & (~has_barrier)) | ((dist_min < 4.0) & (~has_barrier))
     else:
         flat_wall = (
@@ -371,15 +371,15 @@ def _isolate_rgb_background_to_rgba(rgb: np.ndarray, clothing_type: str = "Tops"
         else:
             fg_s = np.where(~bg_flood, 255, 0).astype(np.uint8)
 
-        # Guard: if GrabCut collapsed a pale garment below ~10%, trust the edge-bounded flood inverse
+        # guard: if GrabCut collapsed a pale garment below ~10%, trust the edge-bounded flood inverse
         if float(np.count_nonzero(fg_s)) / float(fg_s.size) < 0.10 and float(np.count_nonzero(~bg_flood)) / float(fg_s.size) >= 0.15:
             fg_s = np.where(~bg_flood, 255, 0).astype(np.uint8)
 
-    # Smooth morphology + keep single largest garment component
+    # smooth morphology + keep single largest garment component
     k_small = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
     fg_s = cv2.morphologyEx(fg_s, cv2.MORPH_OPEN, k_small)
     fg_s = cv2.morphologyEx(fg_s, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
-    # Strip any lingering neutral low-chroma border pixels connected outside the garment
+    # strip any lingering neutral low-chroma border pixels connected outside the garment
     fg_s[bg_flood & (dist_min < 12.0)] = 0
 
     num_c, c_labels, stats, _ = cv2.connectedComponentsWithStats(fg_s, connectivity=8)
@@ -387,7 +387,7 @@ def _isolate_rgb_background_to_rgba(rgb: np.ndarray, clothing_type: str = "Tops"
         largest = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
         fg_s = np.where(c_labels == largest, 255, 0).astype(np.uint8)
 
-    # Fill ONLY tiny interior holes (buttons/prints/logos <= 1.2% area) — NEVER enclose trouser leg gaps!
+    # fill ONLY tiny interior holes
     fg_area = max(1, int(np.count_nonzero(fg_s)))
     inv_fg = cv2.bitwise_not(fg_s)
     num_h, h_labels, h_stats, _ = cv2.connectedComponentsWithStats(inv_fg, connectivity=8)
@@ -397,7 +397,7 @@ def _isolate_rgb_background_to_rgba(rgb: np.ndarray, clothing_type: str = "Tops"
         if not touches_border and h_area <= max(16, int(0.012 * fg_area)):
             fg_s[h_labels == idx] = 255
 
-    # Upscale clean binary mask back to original (h, w) resolution
+    # upscale clean binary mask back to original (h, w) resolution
     if (sh, sw) != (h, w):
         fg_mask = cv2.resize(fg_s, (w, h), interpolation=cv2.INTER_LINEAR)
         fg_mask = (fg_mask >= 128).astype(np.uint8) * 255
@@ -495,7 +495,7 @@ def extract_garment_anchors(
             ("hem", 0.95),
         ]
     else:
-        # Tops / Outerwear / Other
+        # tops / Outerwear / Other
         row_specs = [
             ("shoulder", 0.14),
             ("chest", 0.38),
@@ -512,7 +512,7 @@ def extract_garment_anchors(
         lx, rx, y = _row_span(alpha_bin, y_frac, x0, x1)
         raw_rows.append((row_name, lx, rx, y))
 
-    # Keep the center backbone aligned cleanly if one sleeve protrudes more than the other
+    # keep the center backbone aligned cleanly if one sleeve protrudes more than the other
     all_cxs = [0.5 * (lx + rx) for _, lx, rx, _ in raw_rows]
     med_cx = float(np.median(all_cxs)) if all_cxs else 0.5 * (x0 + x1)
 
@@ -526,7 +526,7 @@ def extract_garment_anchors(
             pts.append((x_val, y))
             labels.append(lbl)
 
-    # Extra metadata anchors (top collar center & tight bbox corners)
+    # extra metadata anchors (top collar center & tight bbox corners)
     top_lx, top_rx, top_y = _row_span(alpha_bin, 0.02, x0, x1)
     anchors["collar_center"] = (0.5 * (top_lx + top_rx), top_y)
     anchors["bbox_tl"] = (x0, y0)
@@ -570,7 +570,6 @@ def extract_garment_parts(
     cx = 0.5 * (x0 + x1)
     min_run = max(5, int(0.04 * gw))
 
-    # --- CASE A: Bottoms (Pants / Jeans / Trousers / Shorts) -> pelvis + left_leg + right_leg ---
     if clothing_type == "Bottoms":
         crotch_y_px: int | None = None
         leg_rows: list[tuple[int, tuple[int, int], tuple[int, int]]] = []
@@ -591,7 +590,7 @@ def extract_garment_parts(
             crotch_x = float(np.median(upper_gaps))
             crotch_y = float(crotch_y_px)
         else:
-            # Fallback for narrow-gap / touching-leg catalog pants: split cleanly along the midline seam!
+            # fallback for narrow-gap / touching-leg catalog pants: split cleanly along the midline seam.
             crotch_y = float(y0 + 0.34 * gh)
             y_lo = int(np.clip(round(crotch_y), 0, h - 1))
             y_hi = int(np.clip(round(y0 + 0.95 * gh), y_lo + 4, h))
@@ -619,7 +618,7 @@ def extract_garment_parts(
                 return float(lr[0]), float(lr[1]), float(yi)  # outer, inner, y
             return float(rr[1]), float(rr[0]), float(yi)  # outer, inner, y
 
-        # Pelvis mask (top down to crotch + 12% overlap) & Left/Right leg masks separated cleanly around crotch_x
+        # pelvis mask
         yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
         overlap_y = max(10.0, 0.11 * gh)
         pelvis_w = np.clip((crotch_y + overlap_y - yy) / max(6.0, 0.06 * gh), 0.0, 1.0)
@@ -646,7 +645,7 @@ def extract_garment_parts(
             dtype=np.float32,
         )
 
-        # Anchor leg top just below crotch split where outer/inner sit on SOLID leg fabric (zero white inner-thigh sliver!)
+        # anchor leg top just below crotch split where outer/inner sit on SOLID leg fabric
         thigh_frac = min(0.75, crotch_frac + 0.05)
         knee_frac = min(0.84, crotch_frac + 0.50 * (0.96 - crotch_frac))
         parts: dict[str, GarmentPart] = {
@@ -680,14 +679,13 @@ def extract_garment_parts(
             )
         return parts
 
-    # --- CASE B: Long-Sleeve Tops / Outerwear / Dresses -> torso + left_sleeve + right_sleeve ---
     if clothing_type in ("Tops", "Outerwear", "Dresses", "Other"):
         tri_rows: list[tuple[int, tuple[int, int], tuple[int, int], tuple[int, int]]] = []
         for frac in (0.50, 0.56, 0.62, 0.68, 0.74, 0.78, 0.82, 0.86, 0.89, 0.91, 0.93, 0.95):
             yi = int(np.clip(round(y0 + frac * gh), 0, h - 1))
             runs = _find_horizontal_runs(alpha_bin[yi], min_len=min_run)
             if len(runs) >= 3:
-                # Pick left-most sleeve, center torso (containing cx), right-most sleeve
+                # pick left-most sleeve, center torso (containing cx), right-most sleeve
                 mid_candidates = [r for r in runs if r[0] <= cx <= r[1]]
                 if mid_candidates:
                     mid = mid_candidates[0]
@@ -704,7 +702,7 @@ def extract_garment_parts(
         torso_w = max(16.0, tx_r - tx_l)
         torso_cx = 0.5 * (tx_l + tx_r)
 
-        # Measure true central torso bottom edge (handles cropped sweatshirts where sleeves dangle lower!)
+        # measure true central torso bottom edge
         core_l = max(0, int(round(tx_l + 0.16 * torso_w)))
         core_r = min(w, int(round(tx_r - 0.16 * torso_w)) + 1)
         core_ys = np.where(alpha_bin[:, core_l:core_r])[0] if core_r > core_l else np.array([], dtype=np.int64)
@@ -714,8 +712,8 @@ def extract_garment_parts(
 
         y_armpit = y0 + 0.36 * t_gh
 
-        # Measure full outer garment edges at shoulder, bicep, elbow, wrist cuff.
-        # For cropped tops where cuffs hang BELOW torso_y_bot (leaving 2 sleeve runs), track cuffs down to 0.95*gh!
+        # measure full outer garment edges at shoulder, bicep, elbow, wrist cuff.
+        # for cropped tops where cuffs hang BELOW torso_y_bot
         a_u8 = alpha_bin.astype(np.uint8) * 255
         sh_lx, sh_rx, y_sh = _row_span(a_u8, 0.14 * (t_gh / gh), x0, x1)
         bi_lx, bi_rx, y_bi = _row_span(a_u8, 0.24, x0, x1)
@@ -737,10 +735,10 @@ def extract_garment_parts(
         el_lx = float(el_row[1][0])
         el_rx = float(el_row[3][1])
 
-        # Build clean anatomical seam:
-        # - Torso keeps the ENTIRE full shoulder-to-shoulder top cap [sh_lx..sh_rx] above armpit
-        #   so collar + BOTH shoulders render in one continuous gap-free piece, tapering into [tx_l..tx_r] at armpit,
-        #   and stops cleanly at torso_y_bot so cropped bottoms never pull transparent/ghost pixels!
+        # build clean anatomical seam:
+        # torso keeps the ENTIRE full shoulder-to-shoulder top cap [sh_lx..sh_rx] above armpit
+        # so collar + BOTH shoulders render in one continuous gap-free piece
+        # and stops cleanly at torso_y_bot so cropped bottoms never pull transparent/ghost pixels.
         yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
         above_t = np.clip((y_armpit - yy) / max(10.0, y_armpit - y_sh), 0.0, 1.0)
 
@@ -753,14 +751,14 @@ def extract_garment_parts(
         bot_mask = np.clip((torso_y_bot + feather_px - yy) / (2.0 * feather_px), 0.0, 1.0)
         torso_w_mask = horiz_mask * bot_mask
 
-        # Sleeves overlap slightly inside tx_l/tx_r below armpit and well behind shoulder cap above armpit
+        # sleeves overlap slightly inside tx_l/tx_r below armpit and well behind shoulder cap above armpit
         ls_cut_x = tx_l + above_t * (0.24 * torso_w)
         ls_w_mask = np.clip((ls_cut_x + feather_px - xx) / (2.0 * feather_px), 0.0, 1.0)
 
         rs_cut_x = tx_r - above_t * (0.24 * torso_w)
         rs_w_mask = np.clip((xx - (rs_cut_x - feather_px)) / (2.0 * feather_px), 0.0, 1.0)
 
-        # Torso 12-pt mesh: shoulder cap tapering into true torso walls down to torso_y_bot
+        # torso 12-pt mesh: shoulder cap tapering into true torso walls down to torso_y_bot
         torso_pts: list[list[float]] = [
             [sh_lx, y_sh],
             [torso_cx, y_sh],
@@ -770,7 +768,7 @@ def extract_garment_parts(
             yi = y0 + frac * t_gh
             torso_pts.extend([[tx_l, yi], [torso_cx, yi], [tx_r, yi]])
 
-        # Sleeves 6-pt bone meshes: level horizontal pairs (bicep -> elbow -> wrist)
+        # sleeves 6-pt bone meshes: level horizontal pairs (bicep -> elbow -> wrist)
         ls_pts = np.array(
             [
                 [bi_lx, y_bi],
@@ -888,7 +886,7 @@ class GarmentLoader:
                     )
                 )
 
-        # Load HD Studio first so high-resolution garments take priority
+        # load HD Studio first so high-resolution garments take priority
         _ingest(self.config.hd_catalog_metadata_path, is_hd_default=True)
         _ingest(self.config.catalog_metadata_path, is_hd_default=False)
 
@@ -951,13 +949,13 @@ class GarmentLoader:
         norm_type = normalize_clothing_type(declared_type or "Tops", str(meta.get("article_type", "")))
         arr = np.clip(image, 0, 255).astype(np.uint8) if image.dtype != np.uint8 else image
 
-        # Crop attached studio shoes when annotated (e.g. HDM006 / HDM011 trousers)
+        # crop attached studio shoes when annotated (e.g. HDM006 / HDM011 trousers)
         crop_r = metadata.get("crop_bottom_ratio") if metadata else None
         if crop_r is not None and 0.5 < float(crop_r) < 0.99:
             cut_h = max(16, int(round(arr.shape[0] * float(crop_r))))
             arr = arr[:cut_h, :]
 
-        # Upscale small Fashion Product thumbnails cleanly BEFORE GrabCut so masks & seams stay sharp
+        # upscale small Fashion Product thumbnails cleanly BEFORE GrabCut so masks & seams stay sharp
         ah, aw = arr.shape[:2]
         if min(ah, aw) < 200:
             up_scale = 200.0 / float(max(1, min(ah, aw)))
@@ -1023,7 +1021,7 @@ class GarmentLoader:
                     torso_core_w = max(8.0, float(tpts[5, 0] - tpts[3, 0]))
                     center_h = max(8.0, float(tpts[-1, 1] - float(fy0)))
                 else:
-                    # Estimate core waist/chest width ignoring flared sleeves where possible
+                    # estimate core waist/chest width ignoring flared sleeves where possible
                     waist_lx, waist_rx, _ = _row_span((alpha_fg.astype(np.uint8) * 255), 0.72, float(fx0), float(fx1))
                     torso_core_w = max(8.0, float(waist_rx - waist_lx))
                 out_meta["torso_aspect_ratio"] = round(center_h / torso_core_w, 3)
@@ -1086,7 +1084,7 @@ class GarmentLoader:
             p = Path(garment)
             if p.is_file():
                 return self.load_from_path(p, clothing_type=clothing_type or "Tops")
-            # Try catalog product_id lookup
+            # try catalog product_id lookup
             item = self.get_item(str(garment))
             return self.load_from_path(
                 item.image_path,

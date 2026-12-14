@@ -49,7 +49,7 @@ def _solve_tps_weights(
     vals = ctrl_dst.astype(np.float64)
     n = pts.shape[0]
 
-    # Normalize coordinates for numerical conditioning
+    # normalize coordinates for numerical conditioning
     mean = pts.mean(axis=0)
     scale = max(1.0, float(np.std(pts)))
     p_norm = (pts - mean) / scale
@@ -104,7 +104,7 @@ def _evaluate_tps_grid(
     grid_pts = np.stack([gx.ravel(), gy.ravel()], axis=1)
     q_norm = (grid_pts - mean) / scale
 
-    # Pairwise squared distances (M, N)
+    # pairwise squared distances (M, N)
     diff = q_norm[:, None, :] - p_norm[None, :, :]
     r2 = np.sum(diff * diff, axis=2)
     U = _tps_kernel(r2)
@@ -142,7 +142,7 @@ def _unpremultiply_rgba(premul: np.ndarray) -> np.ndarray:
 
 def _select_four_corners(pts: np.ndarray) -> np.ndarray:
     """Select the 4 outer corners (top-left, top-right, bottom-right, bottom-left) from 12-pt mesh."""
-    # Mesh layout: 4 rows x 3 cols -> indices: row0=[0,1,2], row3=[9,10,11]
+    # mesh layout: 4 rows x 3 cols -> indices: row0=[0,1,2], row3=[9,10,11]
     if len(pts) >= 12:
         return np.array([pts[0], pts[2], pts[11], pts[9]], dtype=np.float32)
     return pts[:4].astype(np.float32)
@@ -177,7 +177,7 @@ class GarmentWarper:
                     continue
                 p_dst = part_geom.dst_points.astype(np.float32)
                 p_src = part_geom.src_points.astype(np.float32)
-                # Compute tight ROI around destination limb/torso with generous padding for cuffs & collars
+                # compute tight ROI around destination limb/torso with generous padding for cuffs & collars
                 span_x = float(p_dst[:, 0].max() - p_dst[:, 0].min())
                 span_y = float(p_dst[:, 1].max() - p_dst[:, 1].min())
                 pad = max(24, int(round(0.38 * max(span_x, span_y))))
@@ -209,7 +209,7 @@ class GarmentWarper:
                     borderMode=cv2.BORDER_CONSTANT,
                     borderValue=(0.0, 0.0, 0.0, 0.0),
                 )
-                # Porter-Duff source-over compositing in premultiplied RGBA (seamless joint blend!)
+                # porter-Duff source-over compositing in premultiplied RGBA (seamless joint blend.)
                 dst_slice = warped_premul[ry0:ry1, rx0:rx1]
                 fg_a = np.clip(roi_warped[:, :, 3:4] / 255.0, 0.0, 1.0)
                 warped_premul[ry0:ry1, rx0:rx1] = roi_warped + dst_slice * (1.0 - fg_a)

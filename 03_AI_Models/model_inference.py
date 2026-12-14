@@ -66,7 +66,7 @@ def _harmonize_room_lighting_lab(
     if np.count_nonzero(cloth_bool) < 100:
         return c_lab
 
-    # Sample ambient room illumination at 1/4 scale (identical median, 16x faster)
+    # sample ambient room illumination at 1/4 scale (identical median, 16x faster)
     ref_src = None
     if preserve_mask is not None and np.count_nonzero(preserve_mask >= 128) >= 100:
         ref_src = preserve_mask
@@ -83,7 +83,7 @@ def _harmonize_room_lighting_lab(
     p_lab_s = cv2.cvtColor(p_small, cv2.COLOR_RGB2LAB).astype(np.float32)
     vals = p_lab_s[ref_small]
 
-    # Gentle exposure adaptation: shift cloth toward room lighting while keeping crisp whites bright!
+    # gentle exposure adaptation: shift cloth toward room lighting while keeping crisp whites bright.
     room_l = float(np.median(vals[:, 0]))
     exp_ratio = float(np.clip(room_l / 155.0, 0.78, 1.12))
     bright_w = np.clip((c_lab[:, :, 0] - 175.0) / 55.0, 0.0, 1.0)
@@ -92,14 +92,14 @@ def _harmonize_room_lighting_lab(
     exp_scale = dark_scale * (1.0 - bright_w) + bright_scale * bright_w
     c_lab[:, :, 0] = np.clip(c_lab[:, :, 0] * exp_scale, 0.0, 255.0)
 
-    # Subtle ambient color cast transfer (reduced on bright whites so whites stay crisp, never grey/beige)
+    # subtle ambient color cast transfer
     room_a = float(np.median(vals[:, 1])) - 128.0
     room_b = float(np.median(vals[:, 2])) - 128.0
     cast_damp = 1.0 - 0.80 * bright_w
     c_lab[:, :, 1] = np.clip(c_lab[:, :, 1] + np.clip(room_a * 0.12, -5.0, 5.0) * cast_damp, 0.0, 255.0)
     c_lab[:, :, 2] = np.clip(c_lab[:, :, 2] + np.clip(room_b * 0.14, -6.0, 6.0) * cast_damp, 0.0, 255.0)
 
-    # Subtle 3D cylindrical torso roll-off (softened on bright whites to keep crisp pure tones)
+    # subtle 3D cylindrical torso roll-off (softened on bright whites to keep crisp pure tones)
     col_any = np.any(cloth_bool, axis=0)
     xs_idx = np.flatnonzero(col_any)
     if xs_idx.size >= 2:
@@ -132,7 +132,7 @@ def _apply_worn_collar_and_contact_shadow(
     alpha = effective_alpha.copy()
 
     if clothing_type == "Bottoms":
-        # For pants/jeans/trousers: cast a subtle top-waistband shadow beneath the shirt hem (no neck cutout!)
+        # for pants/jeans/trousers: cast a subtle top-waistband shadow beneath the shirt hem
         cloth_bin = (alpha >= 0.45).astype(np.uint8)
         if np.any(cloth_bin):
             shifted_down = np.zeros_like(cloth_bin)
@@ -148,7 +148,7 @@ def _apply_worn_collar_and_contact_shadow(
         cx = int(round(float(sh_center[0])))
         sh_y = float(sh_center[1])
         nose = keypoints_resized.get("nose")
-        # Estimate natural chin-to-collarbone throat curve (proportionally scaled for both kids & adults)
+        # estimate natural chin-to-collarbone throat curve (proportionally scaled for both kids & adults)
         if nose is not None:
             chin_y = float(nose[1]) + 0.44 * max(10.0, sh_y - float(nose[1]))
         else:
@@ -157,7 +157,7 @@ def _apply_worn_collar_and_contact_shadow(
         neck_rx = max(6, int(round(0.17 * sw)))
         neck_ry = max(5, int(round(max(5.0, collar_bottom_y - chin_y))))
 
-        # 1. Smooth U-shaped neck cutout so the person's real neck/jaw sits IN FRONT of the back collar
+        # smooth U-shaped neck cutout so the person's real neck/jaw sits IN FRONT of the back collar
         neck_cut = np.zeros((h, w), dtype=np.float32)
         cv2.ellipse(
             neck_cut,
@@ -169,7 +169,7 @@ def _apply_worn_collar_and_contact_shadow(
             1.0,
             thickness=-1,
         )
-        # Keep cutout strictly inside the upper neckline region where skin/neck belongs
+        # keep cutout strictly inside the upper neckline region where skin/neck belongs
         if preserve_mask is not None and np.any(preserve_mask >= 128):
             dil_k = max(9, min(17, int(round(0.18 * sw)) | 1))
             pr_near = cv2.dilate(
@@ -180,11 +180,11 @@ def _apply_worn_collar_and_contact_shadow(
         neck_cut_soft = cv2.GaussianBlur(neck_cut, (7, 7), 1.6)
         alpha = np.clip(alpha * (1.0 - neck_cut_soft), 0.0, 1.0)
 
-        # Re-blend real neck pixels cleanly inside the throat opening
+        # re-blend real neck pixels cleanly inside the throat opening
         neck_3 = neck_cut_soft[:, :, None]
         out = out * (1.0 - neck_3) + person_rgb.astype(np.float32) * neck_3
 
-        # 2. Subtle 3D collar-rim contact shadow along the curved collar edge
+        # subtle 3D collar-rim contact shadow along the curved collar edge
         rim_outer = cv2.dilate(
             (neck_cut >= 0.4).astype(np.uint8),
             cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)),
@@ -193,10 +193,10 @@ def _apply_worn_collar_and_contact_shadow(
         rim_shadow = cv2.GaussianBlur(rim_ring, (7, 7), 1.5) * alpha
         out *= (1.0 - 0.18 * rim_shadow[:, :, None])
 
-    # 3. Subtle 3px outer garment contact shadow onto the user's torso/pants for grounded 3D depth
+    # subtle 3px outer garment contact shadow onto the user's torso/pants for grounded 3D depth
     cloth_bin = (alpha >= 0.45).astype(np.uint8)
     if np.any(cloth_bin):
-        # Shift garment silhouette 3px downward via O(1) slice to cast natural gravity shadow beneath hem
+        # shift garment silhouette 3px downward via O(1) slice to cast natural gravity shadow beneath hem
         shifted = np.zeros_like(cloth_bin)
         shifted[3:, :] = cloth_bin[:-3, :]
         drop_band = np.clip(shifted.astype(np.float32) - cloth_bin.astype(np.float32), 0.0, 1.0)
@@ -244,10 +244,10 @@ def _build_scoped_preserve_u8(
 
     if clothing_type != "Bottoms" and sh_c is not None and sw_px >= 16.0:
         keep_pr = np.zeros((h, w), dtype=np.uint8)
-        # 1. Head / face / hair / upper neck strictly above collarbone
+        # head / face / hair / upper neck strictly above collarbone
         head_y_max = int(np.clip(round(float(sh_c[1]) - 0.08 * sw_px), 0, h))
         keep_pr[:head_y_max, :] = 255
-        # 2. Protect palms & fingers strictly beyond wrists (never blocking long sleeves on bare forearms)
+        # protect palms & fingers strictly beyond wrists (never blocking long sleeves on bare forearms)
         hand_r = max(6, int(round(0.18 * sw_px)))
         for side in ("left", "right"):
             wr = kp_r.get(f"{side}_wrist")
@@ -297,7 +297,7 @@ def pack_refiner_tensors(
     h0, w0 = request.person_image.shape[:2]
     clothing_type = str(request.garment_metadata.get("clothing_type", "Tops") or "Tops")
 
-    # Use scoped preserve mask (excluding bare forearms/shins) so UNet generates uniform long sleeves/legs!
+    # use scoped preserve mask
     scoped_pr_full = _build_scoped_preserve_u8(
         request.preserve_mask,
         h0,
@@ -314,8 +314,8 @@ def pack_refiner_tensors(
     pr_m = _normalize_mask_01(scoped_pr_full, s, s)
     pe_m = _normalize_mask_01(request.person_mask, s, s)
 
-    # Extend neutral gray agnostic fill across the entire new garment footprint (excluding face/neck/hands)
-    # so short-sleeve -> long-sleeve transitions NEVER create a two-tone brightness step at the bicep!
+    # extend neutral gray agnostic fill across the entire new garment footprint
+    # so short-sleeve -> long-sleeve transitions NEVER create a two-tone brightness step at the bicep.
     extra_cover = np.clip(wp_a * (1.0 - pr_m), 0.0, 1.0)
     ag_union = np.maximum(ag_m, extra_cover)
     fill_w = np.clip(extra_cover * (1.0 - ag_m), 0.0, 1.0)[:, :, None]
@@ -429,7 +429,7 @@ class TryOnRefinerVTONModel(BaseVTONModel):
             else:
                 raise
 
-        # Upscale neural rendered layer & learned composition mask to full working resolution
+        # upscale neural rendered layer & learned composition mask to full working resolution
         rendered_u8 = cv2.resize(rendered_small, (w, h), interpolation=cv2.INTER_CUBIC)
         rendered_f = rendered_u8.astype(np.float32)
         comp_mask_full = np.clip(
@@ -438,10 +438,10 @@ class TryOnRefinerVTONModel(BaseVTONModel):
             1.0,
         ).astype(np.float32)
 
-        # High-Resolution Color-Fidelity Fusion in CIE LAB space (Zero White-Halo Pipeline):
-        # 1. Start from straight garment RGB + outward edge color bleed so feathered borders never pull white.
-        # 2. Harmonize ambient room exposure/warmth & 3D cylindrical torso shading.
-        # 3. Transfer learned neural fold luminance from `rendered_u8` while keeping true cloth hue.
+        # high-Resolution Color-Fidelity Fusion in CIE LAB space (Zero White-Halo Pipeline):
+        # start from straight garment RGB + outward edge color bleed so feathered borders never pull white.
+        # harmonize ambient room exposure/warmth & 3D cylindrical torso shading.
+        # transfer learned neural fold luminance from `rendered_u8` while keeping true cloth hue.
         wa_full = _normalize_mask_01(request.aligned_garment_alpha, h, w)
         if request.aligned_garment_rgba is not None and request.aligned_garment_rgba.shape[2] == 4:
             wp_src = request.aligned_garment_rgba[:, :, :3]
@@ -478,7 +478,7 @@ class TryOnRefinerVTONModel(BaseVTONModel):
 
         clothing_type = str(request.garment_metadata.get("clothing_type", "Tops") or "Tops")
 
-        # Keep sharp true-color cloth right up to the border (and preserve pure whites cleanly)
+        # keep sharp true-color cloth right up to the border (and preserve pure whites cleanly)
         min_fid = np.maximum(
             float(self.config.core_texture_fidelity),
             np.maximum(0.90 if clothing_type == "Bottoms" else 0.0, 0.95 * white_prot),
@@ -491,7 +491,7 @@ class TryOnRefinerVTONModel(BaseVTONModel):
         cm3 = fidelity_mask[:, :, None]
         synth_full = cm3 * shaded_warped + (1.0 - cm3) * rendered_f
 
-        # Strict edit zone: stay anchored to person silhouette & unconditionally protect skin/face/hands
+        # strict edit zone: stay anchored to person silhouette & unconditionally protect skin/face/hands
         pr_f = _normalize_mask_01(request.preserve_mask, h, w)
         pe_f = _normalize_mask_01(request.person_mask, h, w)
 
@@ -521,7 +521,7 @@ class TryOnRefinerVTONModel(BaseVTONModel):
             pr_soft = cv2.GaussianBlur(pr_u8.astype(np.float32) / 255.0, (5, 5), 1.0)
             edit_zone = edit_zone * (1.0 - pr_soft)
 
-        # For Bottoms (pants/jeans), keep waistband cleanly below shirt hem & never climb onto stomach/chest
+        # for Bottoms
         waist_cut = 0
         if clothing_type == "Bottoms":
             hip_c = request.torso_anchors.get("hip_center")
@@ -547,14 +547,14 @@ class TryOnRefinerVTONModel(BaseVTONModel):
                     fade[band_start:band_end, 0] = np.linspace(0.0, 1.0, band_end - band_start, dtype=np.float32)
                 edit_zone = edit_zone * fade
 
-        # Feather gently without ever expanding beyond the true garment alpha footprint (zero halo!)
+        # feather gently without ever expanding beyond the true garment alpha footprint (zero halo.)
         effective_alpha = np.minimum(
             np.clip(cv2.GaussianBlur(edit_zone, (3, 3), 0.8), 0.0, 1.0),
             wa_full,
         ).astype(np.float32)
 
-        # Cleanly erase small protruding old-garment edges (e.g. baggy shirt wings OR wide old pant cuffs)
-        # sticking out outside the new fitted garment without ever touching face, neck, hands, or shoes!
+        # cleanly erase small protruding old-garment edges
+        # sticking out outside the new fitted garment without ever touching face, neck, hands, or shoes.
         base_person = request.person_image
         if request.clothing_mask is not None:
             cm_bin = request.clothing_mask >= 128
@@ -562,7 +562,7 @@ class TryOnRefinerVTONModel(BaseVTONModel):
                 cm_bin = cm_bin.copy()
                 cm_bin[: waist_cut + 4, :] = False
             elif clothing_type == "Dresses":
-                # Keep exposed trousers/legs cleanly untouched below the dress hem!
+                # keep exposed trousers/legs cleanly untouched below the dress hem.
                 wa_ys_all = np.where(wa_full >= 0.25)[0]
                 if len(wa_ys_all):
                     garment_bot_y = int(wa_ys_all.max())
@@ -597,7 +597,7 @@ class TryOnRefinerVTONModel(BaseVTONModel):
                         py0, py1 = max(0, int(ys_l.min()) - 14), min(h, int(ys_l.max()) + 15)
                         px0, px1 = max(0, int(xs_l.min()) - 14), min(w, int(xs_l.max()) + 15)
                         base_person = request.person_image.copy()
-                        # Erase cleanly using side-specific background wall & waist jeans tone (never white bar across waist!)
+                        # erase cleanly using side-specific background wall & waist jeans tone
                         inpaint_src = request.person_image.copy()
                         clean_bg_m = (pe_f[py0:py1, px0:px1] < 0.35) & (~cm_bin[py0:py1, px0:px1])
                         bg_med = None
@@ -643,10 +643,10 @@ class TryOnRefinerVTONModel(BaseVTONModel):
                             torso_half = 0.50 * max(sw_px, 20.0)
                             wing_m = (lo_u8[py0:py1, px0:px1] > 0) & (yy_p <= int(round(float(hip_c[1]) - 4)))
                             if clothing_type in {"Tops", "Dresses"}:
-                                # Keep wing wall fill outside the center waist column (never over stomach!)
+                                # keep wing wall fill outside the center waist column (never over stomach.)
                                 wing_m = wing_m & (np.abs(xx_p - cx_ref) > torso_half)
                             if np.any(wing_m):
-                                # Match left & right studio lighting gradients separately so wings blend invisibly
+                                # match left & right studio lighting gradients separately so wings blend invisibly
                                 bg_field = np.broadcast_to(bg_med.astype(np.float32), (py1 - py0, px1 - px0, 3)).copy()
                                 mid_col = max(1, min(px1 - px0 - 1, int(round(cx_ref - px0))))
                                 left_bg = clean_bg_m[:, :mid_col]
@@ -664,7 +664,7 @@ class TryOnRefinerVTONModel(BaseVTONModel):
                                     0,
                                     255,
                                 ).astype(np.uint8)
-                            # Below cropped hem inside central torso column: blend toward lower pants/waist cleanly
+                            # below cropped hem inside central torso column: blend toward lower pants/waist cleanly
                             if waist_med is not None and clothing_type == "Tops":
                                 waist_gap_m = (
                                     (lo_u8[py0:py1, px0:px1] > 0)

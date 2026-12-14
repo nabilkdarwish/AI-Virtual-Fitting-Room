@@ -46,7 +46,7 @@ class DisplayController:
         safe_tag = "".join(ch for ch in tag if ch.isalnum() or ch in ("_", "-"))[:40] or "mirror"
         safe_view = "".join(ch for ch in str(view_mode) if ch.isalnum() or ch == "_")[:16] or "mirror"
         with self._lock:
-            # Millisecond timestamp + process counter => unique even for rapid repeated clicks.
+            # millisecond timestamp + process counter => unique even for rapid repeated clicks.
             ms = int((time.time() % 1) * 1000)
             filename = f"look_{time.strftime('%Y%m%d_%H%M%S')}_{ms:03d}_{next(self._counter):04d}_{safe_tag}_{safe_view}.png"
             out_path = self.snapshots_dir / filename

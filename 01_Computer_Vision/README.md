@@ -1,51 +1,26 @@
-# 👁️ 01_Computer_Vision — (مسؤولية: يوسف)
+# 01_Computer_Vision
 
-أهلاً يا يوسف! في هذا الجزء أنت مسؤول عن **المدخل البصري الأول للنظام**:
-تشغيل كاميرا اللابتوب الداخلية، كشف الشخص الواقف أمام اللابتوب، وتحديد نقاط ومفاصل جسمه بدقة وسلاسة في الوقت الفعلي (Real-Time).
+Human detection, webcam video acquisition, and real-time 33-point skeletal pose estimation (`MediaPipe PoseLandmarker`) for the Virtual Fitting Room pipeline.
 
-> **تحديث الخطة:** تم إلغاء الكاميرات الخارجية؛ يتم استخدام **كاميرا اللابتوب المدمجة (Webcam Index: 0)** مباشرة.
+## Responsibilities
+1. Open the built-in laptop camera (`index=0`) cleanly at target resolution and frame rate (`camera_manager.py`).
+2. Apply mirror horizontal flipping and BGR-to-RGB color conversion (`frame_processor.py`).
+3. Verify person presence and bounding box framing (`human_detection.py`).
+4. Extract 33 body landmarks focusing on shoulders, elbows, wrists, hips, knees, and ankles (`pose_estimation.py`).
+5. Maintain cross-frame subject tracking (`body_tracking.py`) and smooth landmarks temporally via moving averages (`pose_smoothing.py`).
+6. Deliver structured `FrameResult` handoff payloads (`frame`, `keypoints_dict`) to `02_Image_Processing` and `04_Virtual_TryOn`.
 
----
+## Key Files
+- `vision_config.py`: Camera resolution, confidence thresholds, and landmark model settings.
+- `camera_manager.py`: Camera stream lifecycle and safe frame acquisition.
+- `frame_processor.py`: End-to-end stage coordinator emitting `FrameResult`.
+- `human_detection.py`: Person presence verification and bounding-box calculation.
+- `pose_estimation.py`: MediaPipe `PoseLandmarker` / legacy pose wrapper.
+- `body_tracking.py`: Multi-frame ID persistence and subject stability checks.
+- `pose_smoothing.py`: Exponential moving average / window filter for landmark stability.
+- `renderer.py`: Landmark skeleton and bounding-box visualization overlay helpers.
 
-## 🎯 وظيفتك باختصار
-1. التقاط الفيديو لايف من كاميرا اللابتوب (`cv2.VideoCapture(0)`) بسلاسة وثبات.
-2. قلب الإطار أفقياً (Mirror Flip) تلقائياً؛ لكي يرى المستخدم نفسه على شاشة اللابتوب كما يرى نفسه في المرآة الطبيعية.
-3. استخراج نقاط مفاصل الجزء العلوي من الجسم (الكتفين، المرفقين، الصدر، والوسط) باستخدام **MediaPipe Pose**.
-4. تنعيم حركة النقاط (Smoothing) لضمان ثبات قطعة الملابس عند الوقوف ومنع الاهتزاز البصري.
-5. تسليم الإطار ونقاط المفاصل لـ **محمد متولي** و **نبيل**.
-
----
-
-## 📂 ملفاتك والمطلوب كتابته في كل ملف:
-
-1. `camera_manager.py`:
-   - فتح كاميرا اللابتوب الداخلية (`index=0`) وضبط الدقة (720p أو 1080p) ومعدل الفريمات (30 FPS).
-   - توفير دالة قراءة آمنة للإطارات ومعالجة انقطاع البث.
-2. `frame_processor.py`:
-   - قلب الإطار أفقياً: `cv2.flip(frame, 1)` للعمل كمرآة ذكية.
-   - تحويل فضاء الألوان من BGR إلى RGB ليتناسب مع مكتبات الذكاء الاصطناعي وخدمة الويب.
-3. `human_detection.py`:
-   - التحقق من وجود شخص أمام اللابتوب وتحديد حدوده (Bounding Box).
-4. `pose_estimation.py`:
-   - استخراج نقاط الجسم الـ 33 من **MediaPipe Pose** مع التركيز على نقاط الجزء العلوي (Shoulders, Elbows, Wrists, Hips).
-5. `body_tracking.py`:
-   - تتبع استمرار وجود الشخص في الإطارات المتتالية.
-6. `pose_smoothing.py`:
-   - معادلة تنعيم لحساب المتوسط المتحرك (Moving Average) لمواقع المفاصل لمنع الرعشة في الصورة.
-7. `vision_config.py`:
-   - إعدادات الكاميرا (Camera Index: 0، أبعاد العرض، عتبة دقة التتبع Detection Confidence).
-
----
-
-## 📥 المدخلات والمخرجات:
-- **المدخل لك:** بث كاميرا اللابتوب المدمجة (Live Laptop Webcam).
-- **المخرج منك لزمايلك:**
-  - `frame`: صورة الإطار الحالي بعد القلب أفقياً (Mirrored RGB Frame).
-  - `keypoints_dict`: إحداثيات نقاط المفاصل الحالية.
-
----
-
-## 🛠️ أهم المكتبات المقترحة لك:
-- `opencv-python`: لفتح كاميرا اللابتوب ومعالجة الإطارات.
-- `mediapipe`: لاستخراج نقاط الجسم بسرعة تفوق 30 إطار/ثانية.
-- `numpy`: للعمليات الحسابية على الإحداثيات.
+## Tests
+```bash
+pytest 01_Computer_Vision/tests -v
+```

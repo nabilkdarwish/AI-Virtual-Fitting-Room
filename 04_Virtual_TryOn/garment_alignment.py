@@ -62,7 +62,7 @@ def _top_hem_extension_ratio(garment: LoadedGarment) -> float:
     ):
         return 0.48
 
-    # Infer subtle cropped vs. longer cut from true isolated 3-part torso aspect when unannotated
+    # infer subtle cropped vs. longer cut from true isolated 3-part torso aspect when unannotated
     if "torso" in (garment.parts or {}) and metadata.get("torso_aspect_ratio") is not None:
         try:
             asp = float(metadata["torso_aspect_ratio"])
@@ -170,9 +170,9 @@ class AlignmentGeometry:
     src_points: np.ndarray  # float32 (N, 2) in garment RGBA space
     dst_points: np.ndarray  # float32 (N, 2) in target frame (H, W) space
     control_labels: list[str]
-    keypoints_px: dict[str, tuple[float, float]]  # Canonical body keypoints in (H, W) pixels
-    keypoints_norm: dict[str, tuple[float, float]]  # Canonical body keypoints normalized [0..1]
-    torso_anchors: dict[str, Any]  # Structured anchors & dimensions for AI models / Try-On
+    keypoints_px: dict[str, tuple[float, float]]  # canonical body keypoints in (H, W) pixels
+    keypoints_norm: dict[str, tuple[float, float]]  # canonical body keypoints normalized [0..1]
+    torso_anchors: dict[str, Any]  # structured anchors & dimensions for AI models / Try-On
     shoulder_width_px: float
     torso_height_px: float
     shoulder_tilt_deg: float
@@ -241,7 +241,7 @@ def normalize_body_keypoints(
         if isinstance(derived, dict):
             entries.extend(derived.items())
     elif isinstance(keypoints_source, dict):
-        # Grouped keys (lowest priority fallback)
+        # grouped keys (lowest priority fallback)
         group_map = (
             ("shoulders", {"left": "left_shoulder", "right": "right_shoulder", "center": "shoulder_center"}),
             ("hips", {"left": "left_hip", "right": "right_hip", "center": "hip_center"}),
@@ -313,7 +313,7 @@ def _infer_fallback_shoulders_from_mask(
         rh = (cx + 0.30 * bw, y0 + 0.86 * bh)
         return ls, rs, lh, rh
 
-    # Neutral centered fallback
+    # neutral centered fallback
     cx, cy = target_w * 0.5, target_h * 0.45
     sw = target_w * 0.28
     th = sw * 1.45
@@ -348,7 +348,7 @@ def _build_local_frame(
     rad = math.radians(clamped_angle)
     u_right = np.array([math.cos(rad), math.sin(rad)], dtype=np.float32)
 
-    # Perpendicular downward axis aligned with torso vector
+    # perpendicular downward axis aligned with torso vector
     v_perp = np.array([-u_right[1], u_right[0]], dtype=np.float32)
     if float(np.dot(v_perp, down_vec)) < 0.0:
         v_perp = -v_perp
@@ -378,7 +378,7 @@ class TemporalAlignmentSmoother:
             self._prev_by_key[key] = cur.copy()
             return self._prev_by_key[key].copy()
 
-        # Measure per-frame displacement in pixels: kill sub-2px webcam tremor, stay snappy on real movement
+        # measure per-frame displacement in pixels: kill sub-2px webcam tremor
         disp = float(np.mean(np.linalg.norm(cur - prev, axis=1)))
         if disp < 1.8:
             eff_alpha = min(0.10, self.alpha * 0.20)
@@ -422,7 +422,7 @@ class GarmentAligner:
             normalized=keypoints_normalized,
         )
 
-        # Resolve shoulders & hips with full close-up safety
+        # resolve shoulders & hips with full close-up safety
         hips_estimated = False
         notes = ""
         if "left_shoulder" in kp and "right_shoulder" in kp:
@@ -433,7 +433,7 @@ class GarmentAligner:
             if "left_hip" in kp and "right_hip" in kp:
                 hip_l, hip_r = _order_left_right(kp["left_hip"], kp["right_hip"])
             elif "hip_center" in kp:
-                # Reuse 01_Computer_Vision's close-up estimated hip_center
+                # reuse 01_Computer_Vision's close-up estimated hip_center
                 hips_estimated = True
                 notes = "ESTIMATED_HIPS_FROM_CV"
                 hc = kp["hip_center"]
@@ -461,7 +461,7 @@ class GarmentAligner:
             [hip_center[0] - sh_center[0], hip_center[1] - sh_center[1]], dtype=np.float32
         )
         raw_torso_h = float(np.linalg.norm(down_vec))
-        # Guard against degenerate/collapsed hip estimates on tight crops
+        # guard against degenerate/collapsed hip estimates on tight crops
         min_torso_h = 0.95 * sw
         if raw_torso_h < min_torso_h:
             hips_estimated = True
@@ -478,7 +478,7 @@ class GarmentAligner:
             sh_l, sh_r, down_vec, max_rot_deg=self.config.max_rotation_deg
         )
 
-        # Compute aspect-preserving target width & height anchored to clothing_mask when available
+        # compute aspect-preserving target width & height anchored to clothing_mask when available
         hw = max(0.70 * sw, float(math.hypot(hip_r[0] - hip_l[0], hip_r[1] - hip_l[1])))
         chest_center = (
             sh_center[0] + 0.30 * (hip_center[0] - sh_center[0]),
@@ -489,7 +489,7 @@ class GarmentAligner:
             sh_center[1] + 0.82 * (hip_center[1] - sh_center[1]),
         )
 
-        # Refine shoulder/chest width & collar/hem vertical reach cleanly from Metwally's clothing_mask
+        # refine shoulder/chest width & collar/hem vertical reach cleanly from Metwally's clothing_mask
         mask_w_sh = 0.0
         mask_w_mid = 0.0
         mask_y_top: float | None = None
@@ -513,7 +513,7 @@ class GarmentAligner:
 
             ys_m, xs_all = np.where(clothing_mask > 0)
             if len(ys_m) >= 20:
-                # Sample top neckline strictly inside central torso columns to ignore stray collar tips/hoods
+                # sample top neckline strictly inside central torso columns to ignore stray collar tips/hoods
                 central = np.abs(xs_all - sh_center[0]) <= 0.55 * sw
                 if np.count_nonzero(central) >= 20:
                     mask_y_top = float(np.percentile(ys_m[central], 2))
@@ -535,7 +535,7 @@ class GarmentAligner:
             kp=kp,
             mask_w_sh=mask_w_sh,
             mask_w_mid=mask_w_mid,
-            # On live video, anchor vertically to the smooth pose skeleton so async mask ticks never bounce
+            # on live video, anchor vertically to the smooth pose skeleton so async mask ticks never bounce
             mask_y_top=None if apply_temporal_smoothing else mask_y_top,
             mask_y_bottom=None if apply_temporal_smoothing else mask_y_bottom,
         )
@@ -565,7 +565,7 @@ class GarmentAligner:
             for part in articulated_parts:
                 part.dst_points = self._smoother.smooth(part.dst_points, key=f"part_{part.name}")
 
-        # Canonical normalized keypoints [0..1]
+        # canonical normalized keypoints [0..1]
         inv_w = 1.0 / float(max(1, target_w))
         inv_h = 1.0 / float(max(1, target_h))
         kp_enriched = dict(kp)
@@ -632,8 +632,8 @@ class GarmentAligner:
     @staticmethod
     def _outward_perp(d: np.ndarray, viewer_side: str) -> np.ndarray:
         """Continuous singularity-free 2D outward normal for viewer-left / viewer-right limb vectors."""
-        # Image coords (+X right, +Y down):
-        # For d=(0, +1) downward: viewer-left outward=(-1, 0)=(-dy, +dx), viewer-right outward=(+1, 0)=(+dy, -dx)
+        # image coords (+X right, +Y down):
+        # for d=(0
         if viewer_side == "left":
             return np.array([-d[1], d[0]], dtype=np.float32)
         return np.array([d[1], -d[0]], dtype=np.float32)
@@ -663,9 +663,8 @@ class GarmentAligner:
 
         cfg = self.config
 
-        # --- CASE 1: Long-Sleeve Tops / Outerwear (torso + left_sleeve + right_sleeve) ---
         if ctype != "Bottoms" and {"torso", "left_sleeve", "right_sleeve"}.issubset(garment.parts.keys()):
-            # Pair viewer-left / viewer-right MediaPipe arm chains cleanly (mirror-invariant!)
+            # pair viewer-left / viewer-right MediaPipe arm chains cleanly (mirror-invariant.)
             mp_left_is_viewer_left = (
                 "left_shoulder" in kp
                 and "right_shoulder" in kp
@@ -674,7 +673,7 @@ class GarmentAligner:
             vl_pfx = "left" if mp_left_is_viewer_left else "right"
             vr_pfx = "right" if mp_left_is_viewer_left else "left"
 
-            # 1. Tailored full-shoulder torso mesh (covers collar + both shoulders cleanly in one piece!)
+            # tailored full-shoulder torso mesh (covers collar + both shoulders cleanly in one piece.)
             if ctype == "Dresses":
                 y_hem = _compute_dress_length_px(garment, torso_h, sw, sh_center, kp, cfg)
             else:
@@ -729,7 +728,7 @@ class GarmentAligner:
                     d_fallback = self._unit_vec(el_pt - sh_pt, v_down)
                     wr_pt = el_pt + 0.45 * torso_h * d_fallback
 
-                # Stop cuff right at wrist bone (leave palm & fingers uncovered)
+                # stop cuff right at wrist bone (leave palm & fingers uncovered)
                 cuff_pt = el_pt + 0.94 * (wr_pt - el_pt)
                 bi_pt = sh_pt + 0.14 * (el_pt - sh_pt)
                 d_up = self._unit_vec(el_pt - sh_pt, v_down)
@@ -738,7 +737,7 @@ class GarmentAligner:
                 n_lo = self._outward_perp(d_lo, viewer_side)
                 n_el = self._unit_vec(n_up + n_lo, n_up)
 
-                # Slim, anatomically tailored sleeve taper (flush with shoulder cap — zero ballooning!)
+                # slim, anatomically tailored sleeve taper (flush with shoulder cap - zero ballooning.)
                 r_bi_out = 0.18 * sw
                 r_bi_in = 0.20 * sw
                 r_el = 0.16 * sw
@@ -766,7 +765,6 @@ class GarmentAligner:
                 )
             return results
 
-        # --- CASE 2: Bottoms / Pants / Jeans (pelvis + left_leg + right_leg) ---
         if ctype == "Bottoms" and {"pelvis", "left_leg", "right_leg"}.issubset(garment.parts.keys()):
             mp_left_is_viewer_left = (
                 "left_hip" in kp and "right_hip" in kp and kp["left_hip"][0] <= kp["right_hip"][0]
@@ -786,7 +784,7 @@ class GarmentAligner:
                 if measured > 0.55 * torso_h:
                     leg_len = measured
 
-            # 1. Pelvis / Waistband (6 pts: waist 3 + crotch/hip 3) aligned cleanly at real belt line
+            # pelvis / Waistband (6 pts: waist 3 + crotch/hip 3) aligned cleanly at real belt line
             w_waist = max(hw * 1.56, sw * 1.04)
             w_pelvis = max(hw * 1.72, sw * 1.12)
             waist_y_off = -0.05 * torso_h
@@ -829,7 +827,7 @@ class GarmentAligner:
                 kn_raw = kp.get(f"{pfx}_knee")
                 an_raw = kp.get(f"{pfx}_ankle")
 
-                # Upper thigh quad spans cleanly from outer thigh edge to 6% across crotch midline (zero inner-thigh gap!)
+                # upper thigh quad spans cleanly from outer thigh edge to 6% across crotch midline
                 thigh_out = thigh_y_c + (sign_out * 0.5 * w_pelvis) * u_right
                 thigh_in = thigh_y_c - (sign_out * 0.06 * hw) * u_right
                 thigh_center = 0.5 * (thigh_out + thigh_in)
@@ -844,7 +842,7 @@ class GarmentAligner:
                     d_fb = self._unit_vec(kn_pt - hip_pt, v_down)
                     an_pt = kn_pt + 0.48 * leg_len * d_fb
 
-                # Stop cuff cleanly at the ankle so shoes/sneakers stay visible
+                # stop cuff cleanly at the ankle so shoes/sneakers stay visible
                 hem_pt = kn_pt + 0.96 * (an_pt - kn_pt)
                 d_up = self._unit_vec(kn_pt - thigh_center, v_down)
                 d_lo = self._unit_vec(hem_pt - kn_pt, d_up)
@@ -852,7 +850,7 @@ class GarmentAligner:
                 n_lo = self._outward_perp(d_lo, viewer_side)
                 n_kn = self._unit_vec(n_up + n_lo, n_up)
 
-                # Generous tailored pant-leg width covering underlying jeans cleanly from thigh to cuff
+                # generous tailored pant-leg width covering underlying jeans cleanly from thigh to cuff
                 r_kn = max(0.43 * hw, 0.26 * sw)
                 r_an = max(0.34 * hw, 0.21 * sw)
 
@@ -898,7 +896,7 @@ class GarmentAligner:
         """Build 12 ordered target points preserving real garment proportions on the user's skeleton."""
         cfg = self.config
         src_pts = garment.control_points
-        # Measure the garment's own 4-row widths (left -> right) so TPS preserves tailored silhouette
+        # measure the garment's own 4-row widths (left -> right) so TPS preserves tailored silhouette
         # without ever flaring a slim polo waist over hanging arms or squashing sleeves.
         g_row_widths = [
             max(8.0, float(src_pts[r * 3 + 2, 0] - src_pts[r * 3, 0]))
@@ -906,7 +904,7 @@ class GarmentAligner:
         ]
 
         if ctype == "Bottoms":
-            # Waist -> Hip -> Knee -> Ankle/Hem
+            # waist -> Hip -> Knee -> Ankle/Hem
             leg_len = cfg.bottom_length_ratio * torso_h
             if "left_ankle" in kp and "right_ankle" in kp:
                 ankle_y = 0.5 * (kp["left_ankle"][1] + kp["right_ankle"][1])
@@ -949,14 +947,14 @@ class GarmentAligner:
             ]
             origin = sh_center
         else:
-            # Tops / Outerwear / Other:
-            # Distinguish long-sleeve garments (sleeves extend down through rows 2-3, so row2 >= 0.92*row0)
+            # tops / Outerwear / Other:
+            # distinguish long-sleeve garments (sleeves extend down through rows 2-3, so row2 >= 0.92*row0)
             # from short-sleeve garments (row2 is waist-only, narrower than shoulder-sleeve row0).
             is_long_sleeve = g_row_widths[2] >= 0.92 * g_row_widths[0]
             torso_base = max(sw * 1.08, hw * 1.24)
 
             if is_long_sleeve:
-                # Tailored long-sleeve silhouette anchored to shoulders & body width (never ballooning out waist)
+                # tailored long-sleeve silhouette anchored to shoulders & body width (never ballooning out waist)
                 g_upper_ref = max(8.0, max(g_row_widths[0], 0.72 * g_row_widths[1]))
                 w_sh = float(np.clip(sw * 1.28 * (g_row_widths[0] / g_upper_ref), sw * 1.22, sw * 1.38))
                 w_chest = float(np.clip(sw * 1.26 * (g_row_widths[1] / g_upper_ref), sw * 1.18, sw * 1.48))
@@ -972,7 +970,7 @@ class GarmentAligner:
                     wrist_span = float(math.hypot(wr_r[0] - wr_l[0], wr_r[1] - wr_l[1]))
                     w_hem = min(w_hem, float(np.clip(wrist_span * 1.05, sw * 1.20, sw * 1.50)))
             else:
-                # Short-sleeve polo / t-shirt: tailored waist/hem core width + natural upper-arm sleeve coverage!
+                # short-sleeve polo / t-shirt: tailored waist/hem core width + natural upper-arm sleeve coverage.
                 g_waist_ref = max(8.0, 0.5 * (g_row_widths[2] + g_row_widths[3]))
                 hip_taper = float(np.clip((hw / max(sw, 1.0)) / 0.76, 0.94, 1.06))
                 w_sh = float(np.clip(torso_base * (g_row_widths[0] / g_waist_ref), sw * 1.30, sw * 1.50))
@@ -980,12 +978,12 @@ class GarmentAligner:
                 w_waist = torso_base * float(np.clip(g_row_widths[2] / g_waist_ref, 0.92, 1.08)) * hip_taper
                 w_hem = torso_base * float(np.clip(g_row_widths[3] / g_waist_ref, 0.94, 1.10)) * hip_taper
 
-            # 2. Vertical fit: collarbone neckline -> authentic cut hem (cropped / regular / longline)
+            # vertical fit: collarbone neckline -> authentic cut hem (cropped / regular / longline)
             y_hem = _compute_top_hem_offset(garment, torso_h, sw, sh_center, mask_y_bottom=mask_y_bottom)
             y_collar_top = _compute_collar_top_offset(sh_center, sw, kp, mask_y_top=mask_y_top)
 
             span = max(0.74 * torso_h, y_hem - y_collar_top)
-            # Match garment control-point vertical fractions (14%, 38%, 70%, 96%)
+            # match garment control-point vertical fractions (14%, 38%, 70%, 96%)
             rows = [
                 (y_collar_top + 0.14 * span, 0.5 * w_sh),
                 (y_collar_top + 0.38 * span, 0.5 * w_chest),

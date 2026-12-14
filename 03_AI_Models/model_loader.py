@@ -99,7 +99,7 @@ class TryOnRefinerUNet(nn.Module):
         self.enc4 = _ResBlock(c * 6, c * 6, dropout=dropout)
         self.down4 = nn.Conv2d(c * 6, c * 8, kernel_size=4, stride=2, padding=1, bias=False)
 
-        # Bottleneck
+        # bottleneck
         self.bottleneck = nn.Sequential(
             _ResBlock(c * 8, c * 8, dropout=dropout),
             _ResBlock(c * 8, c * 8, dropout=dropout),

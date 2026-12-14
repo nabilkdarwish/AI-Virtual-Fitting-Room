@@ -52,7 +52,7 @@ def _compile_keywords(keywords: tuple[str, ...]) -> re.Pattern[str]:
             continue
         esc = re.escape(norm).replace(r"\ ", r"\s+")
         if _is_arabic(norm):
-            # Word-start boundary + optional Arabic prefix; suffixes allowed (بعده / بعدها / بعدو).
+            # word-start boundary + optional Arabic prefix; suffixes allowed (بعده / بعدها / بعدو).
             parts.append(rf"(?:^|(?<=\s)){_AR_PREFIX}{esc}")
         else:
             parts.append(rf"(?<![a-z0-9]){esc}(?![a-z0-9])")
@@ -92,7 +92,6 @@ def _rule(action: str, params: dict[str, Any], message: str, *keywords: str) -> 
     return _Rule(action, params, message, _compile_keywords(tuple(keywords)), tuple(keywords[:3]))
 
 
-# ---- Control rules: evaluated IN ORDER, first match wins ----
 _CONTROL_RULES: tuple[_Rule, ...] = (
     _rule("help", {}, "Voice commands: next, previous, pants, tops, boys, girls, men, women, navy, split, "
           "side by side, fullscreen, snapshot, reset, catalog, start / stop camera.",
@@ -137,7 +136,6 @@ _CONTROL_RULES: tuple[_Rule, ...] = (
           "previous", "prev", "back", "go back", "last one", "السابق", "اللي قبل", "الي قبل", "قبل", "ارجع", "رجوع"),
 )
 
-# ---- Filter vocabularies (extracted together) ----
 _TYPE_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("Bottoms", _compile_keywords(("pants", "jeans", "trousers", "bottoms", "bottom", "chinos",
                                    "بنطلون", "بناطيل", "بنطال", "جينز", "بنطلونات"))),
@@ -189,7 +187,7 @@ class VoiceCommandController:
         if not text:
             return VoiceAction(action="unknown", transcript=raw, message="Empty voice command.")
 
-        # 1. Catalog filters first when present ("men navy pants" must set filters, not 'next').
+        # catalog filters first when present ("men navy pants" must set filters, not 'next').
         filters: dict[str, str] = {}
         ctype = _first_match(_TYPE_RULES, text)
         cat = _first_match(_CATEGORY_RULES, text)
@@ -201,7 +199,7 @@ class VoiceCommandController:
         if color:
             filters["color"] = color
 
-        # 2. Control intents (ordered). Navigation words only win when no filter was spoken.
+        # control intents (ordered). Navigation words only win when no filter was spoken.
         for rule in _CONTROL_RULES:
             if filters and (
                 rule.action in ("next", "prev", "set_view", "show_catalog")

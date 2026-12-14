@@ -79,7 +79,7 @@ def _extract_xy_from_landmark(
     if coords is None:
         return None
 
-    # 1. Support 01_Computer_Vision LandmarkPoint objects (.pixel_x/.pixel_y or .x/.y)
+    # support 01_Computer_Vision LandmarkPoint objects (.pixel_x/.pixel_y or .x/.y)
     if hasattr(coords, "pixel_x") and hasattr(coords, "pixel_y"):
         if hasattr(coords, "visible") and not bool(getattr(coords, "visible")):
             return None
@@ -87,7 +87,7 @@ def _extract_xy_from_landmark(
             return float(coords.x) * src_w, float(coords.y) * src_h
         return float(coords.pixel_x), float(coords.pixel_y)
 
-    # 2. Support serialized LandmarkPoint.to_dict() payloads
+    # support serialized LandmarkPoint.to_dict() payloads
     if isinstance(coords, dict):
         if "visible" in coords and not bool(coords["visible"]):
             return None
@@ -102,7 +102,7 @@ def _extract_xy_from_landmark(
             return (x * src_w, y * src_h) if normalized else (x, y)
         return None
 
-    # 3. Standard (x, y) tuple or sequence
+    # standard (x, y) tuple or sequence
     try:
         x, y = float(coords[0]), float(coords[1])  # type: ignore[index]
     except (TypeError, IndexError, KeyError):
@@ -119,7 +119,7 @@ def _iter_landmark_entries(
     if not keypoints_dict:
         return []
 
-    # 1. Direct 01_Computer_Vision FrameResult object (.landmarks + .derived_anchors)
+    # direct 01_Computer_Vision FrameResult object (.landmarks + .derived_anchors)
     if hasattr(keypoints_dict, "landmarks") and isinstance(
         getattr(keypoints_dict, "landmarks"), dict
     ):
@@ -133,7 +133,7 @@ def _iter_landmark_entries(
         return []
 
     entries = []
-    # 2. Grouped sub-dicts from 01_Computer_Vision.to_handoff_tuple() (lowest priority fallback)
+    # grouped sub-dicts from 01_Computer_Vision.to_handoff_tuple() (lowest priority fallback)
     group_map = (
         ("shoulders", {"left": "left_shoulder", "right": "right_shoulder", "center": "shoulder_center"}),
         ("hips", {"left": "left_hip", "right": "right_hip", "center": "hip_center"}),
@@ -147,7 +147,7 @@ def _iter_landmark_entries(
                 if sub_key in group_val and group_val[sub_key] is not None:
                     entries.append((canonical_name, group_val[sub_key]))
 
-    # 3. Full 33 landmarks + derived anchors from 01_Computer_Vision handoff dict
+    # full 33 landmarks + derived anchors from 01_Computer_Vision handoff dict
     landmarks_33 = keypoints_dict.get("landmarks_33")
     if isinstance(landmarks_33, dict):
         entries.extend(landmarks_33.items())
@@ -156,7 +156,7 @@ def _iter_landmark_entries(
     if isinstance(derived_anchors, dict):
         entries.extend(derived_anchors.items())
 
-    # 4. Top-level flat entries (standard tuples, LandmarkPoint, or LandmarkPoint.to_dict())
+    # top-level flat entries (standard tuples, LandmarkPoint, or LandmarkPoint.to_dict())
     skip_meta_keys = {
         "person_detected",
         "overall_confidence",
@@ -285,6 +285,6 @@ def enhance_camera_frame(
     return enhanced, mapped_keypoints, transform_info
 
 
-# Backward-compatible aliases
+# backward-compatible aliases
 enhance_lighting = adjust_lighting_and_contrast
 preprocess_frame = enhance_camera_frame

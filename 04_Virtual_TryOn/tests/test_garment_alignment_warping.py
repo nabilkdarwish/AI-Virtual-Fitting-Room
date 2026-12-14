@@ -27,15 +27,15 @@ tryon = importlib.import_module("04_Virtual_TryOn")
 def _synthetic_shirt_rgba(h: int = 240, w: int = 220) -> np.ndarray:
     """Create a deterministic isolated RGBA t-shirt image."""
     rgba = np.zeros((h, w, 4), dtype=np.uint8)
-    # Torso rectangle
+    # torso rectangle
     rgba[30:220, 50:170, :3] = (35, 110, 210)
     rgba[30:220, 50:170, 3] = 255
-    # Sleeves
+    # sleeves
     rgba[32:105, 15:55, :3] = (35, 110, 210)
     rgba[32:105, 15:55, 3] = 255
     rgba[32:105, 165:205, :3] = (35, 110, 210)
     rgba[32:105, 165:205, 3] = 255
-    # Collar cutout
+    # collar cutout
     cv2.ellipse(rgba, (w // 2, 30), (24, 16), 0, 0, 180, (0, 0, 0, 0), -1)
     return rgba
 
@@ -95,7 +95,7 @@ def test_catalog_loading_categories_and_modesty_filter() -> None:
     items = loader.load_catalog()
     assert len(items) > 100
 
-    # All 4 categories exist
+    # all 4 categories exist
     cats = {it.target_category for it in items}
     assert {"Men", "Women", "Boys", "Girls"}.issubset(cats)
 
@@ -106,7 +106,7 @@ def test_catalog_loading_categories_and_modesty_filter() -> None:
     assert not tryon.is_garment_modest("Swimwear", "Beach Swimwear")
     assert not tryon.is_garment_modest("Nightdress", "Cotton Nightdress")
 
-    # Loading an HD garment yields valid RGBA + 12 control points
+    # loading an HD garment yields valid RGBA + 12 control points
     loaded = loader.load(hd_men[0].product_id)
     assert loaded.rgba.ndim == 3 and loaded.rgba.shape[2] == 4
     assert loaded.control_points.shape == (12, 2)
@@ -118,7 +118,7 @@ def test_alignment_mirror_invariant_and_closeup_safe() -> None:
     aligner = tryon.GarmentAligner()
     garment = loader.load_from_array(_synthetic_shirt_rgba(), clothing_type="Tops")
 
-    # Test BOTH normal and mirrored left/right shoulder ordering
+    # test BOTH normal and mirrored left/right shoulder ordering
     kp_normal = {
         "left_shoulder": (320.0, 170.0),
         "right_shoulder": (192.0, 170.0),
@@ -133,13 +133,13 @@ def test_alignment_mirror_invariant_and_closeup_safe() -> None:
     }
     a1 = aligner.align(garment, kp_normal, target_shape=(512, 512))
     a2 = aligner.align(garment, kp_mirrored, target_shape=(512, 512))
-    # Never twists into a bowtie: left edge always stays left of right edge on every row
+    # never twists into a bowtie: left edge always stays left of right edge on every row
     for row in range(4):
         assert a1.dst_points[row * 3, 0] < a1.dst_points[row * 3 + 2, 0]
         assert a2.dst_points[row * 3, 0] < a2.dst_points[row * 3 + 2, 0]
     np.testing.assert_allclose(a1.dst_points, a2.dst_points, atol=1e-4)
 
-    # Close-up shot (no hips visible, only shoulders)
+    # close-up shot (no hips visible, only shoulders)
     kp_closeup = {"left_shoulder": (330.0, 180.0), "right_shoulder": (182.0, 180.0)}
     a_close = aligner.align(garment, kp_closeup, target_shape=(512, 512))
     assert a_close.hips_estimated is True
@@ -166,7 +166,7 @@ def test_all_three_warping_modes_produce_clean_aligned_garments() -> None:
         assert res.aligned_garment_mask.shape == (512, 512)
         assert res.aligned_garment_alpha.dtype == np.float32
         assert np.count_nonzero(res.aligned_garment_mask) > 10000
-        # Center of chest must be covered by the blue shirt
+        # center of chest must be covered by the blue shirt
         cx, cy = int(round(geom.torso_anchors["chest"][0])), int(round(geom.torso_anchors["chest"][1]))
         assert res.aligned_garment_mask[cy, cx] == 255
 
@@ -188,13 +188,13 @@ def test_end_to_end_handoff_cv_ip_tryon_to_ai_models() -> None:
             segmentation_method="grabcut",
         )
         required_keys = {
-            # From 02_Image_Processing (Mohamed Metwally)
+            # from 02_Image_Processing (Mohamed Metwally)
             "person_image",
             "agnostic_image",
             "clothing_mask",
             "preserve_mask",
             "person_mask",
-            # From 04_Virtual_TryOn (Nabil) + 01_Computer_Vision (Youssef)
+            # from 04_Virtual_TryOn (Nabil) + 01_Computer_Vision (Youssef)
             "aligned_garment_rgb",
             "aligned_garment_rgba",
             "aligned_garment_mask",
@@ -226,15 +226,15 @@ def test_articulated_pose_following_sleeves_pants_and_kids() -> None:
     aligner = tryon.GarmentAligner()
     warper = tryon.GarmentWarper()
 
-    # 1. Articulated long-sleeve top on wide A-pose / raised arm
+    # articulated long-sleeve top on wide A-pose / raised arm
     top = loader.load("HDM_W01")
     assert {"torso", "left_sleeve", "right_sleeve"}.issubset(top.parts.keys())
     kp_apose = {
         "nose": (256.0, 120.0),
         "left_shoulder": (310.0, 185.0),
         "right_shoulder": (202.0, 185.0),
-        "left_elbow": (385.0, 255.0),   # wide outstretched arm!
-        "right_elbow": (127.0, 255.0),  # wide outstretched arm!
+        "left_elbow": (385.0, 255.0),   # wide outstretched arm
+        "right_elbow": (127.0, 255.0),  # wide outstretched arm
         "left_wrist": (425.0, 325.0),
         "right_wrist": (87.0, 325.0),
         "left_hip": (292.0, 340.0),
@@ -243,11 +243,11 @@ def test_articulated_pose_following_sleeves_pants_and_kids() -> None:
     geom_top = aligner.align(top, kp_apose, target_shape=(512, 512))
     assert len(geom_top.articulated_parts) == 3
     warped_top = warper.warp(top, geom_top, mode="tps")
-    # Outstretched left & right elbows MUST be covered by the articulated sleeves!
+    # outstretched left & right elbows MUST be covered by the articulated sleeves.
     assert warped_top.aligned_garment_mask[255, 385] == 255
     assert warped_top.aligned_garment_mask[255, 127] == 255
 
-    # 2. Articulated Pants (Men + Boys + Girls) on wide-stance legs
+    # articulated Pants (Men + Boys + Girls) on wide-stance legs
     kp_full = {
         **kp_apose,
         "left_knee": (315.0, 415.0),
@@ -262,12 +262,12 @@ def test_articulated_pose_following_sleeves_pants_and_kids() -> None:
         geom_p = aligner.align(pants, kp_full, target_shape=(512, 512))
         assert len(geom_p.articulated_parts) == 3
         warped_p = warper.warp(pants, geom_p, mode="tps")
-        # Both wide-stance knees MUST be covered while space between legs stays clean
+        # both wide-stance knees MUST be covered while space between legs stays clean
         assert warped_p.aligned_garment_mask[415, 315] == 255
         assert warped_p.aligned_garment_mask[415, 197] == 255
         assert warped_p.aligned_garment_mask[470, 256] == 0
 
-    # 3. Kids HD Tops exist and decompose cleanly
+    # kids HD Tops exist and decompose cleanly
     for gid in ("HDB_T01", "HDG_T01"):
         kid_top = loader.load(gid)
         assert {"torso", "left_sleeve", "right_sleeve"}.issubset(kid_top.parts.keys())

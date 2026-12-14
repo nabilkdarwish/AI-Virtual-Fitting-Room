@@ -181,7 +181,7 @@ class PoseSmoother:
                     out[name] = (nx, ny, nz)
             return out, True
 
-        # One-Euro velocity-adaptive low-pass filter
+        # one-Euro velocity-adaptive low-pass filter
         t_s = float(timestamp_ms) / 1000.0
         for name, (x, y, z) in coords_by_name.items():
             if name not in self._euro_state:

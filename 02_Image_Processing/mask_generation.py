@@ -91,7 +91,7 @@ def _build_agnostic_triplet(
     agnostic_mask = cv2.bitwise_and(dilated, person_mask)
     agnostic_mask = cv2.bitwise_and(agnostic_mask, cv2.bitwise_not(blocked))
 
-    # Clamp feathered alpha strictly inside person_alpha and outside blocked regions
+    # clamp feathered alpha strictly inside person_alpha and outside blocked regions
     agnostic_alpha = feather_mask_edges(agnostic_mask, config=config)
     agnostic_alpha = np.minimum(agnostic_alpha, person_alpha)
     agnostic_alpha[blocked > 0] = 0.0
@@ -140,7 +140,7 @@ class ImageProcessingPipeline:
             config=active_config,
             keypoints_normalized=keypoints_normalized,
         )
-        # Neural segmenters are trained on natural RGB contrast; only pass CLAHE image when severely dark
+        # neural segmenters are trained on natural RGB contrast; only pass CLAHE image when severely dark
         natural_resized, _ = resize_with_padding(
             frame,
             target_size=(active_config.target_width, active_config.target_height),
@@ -346,7 +346,7 @@ def generate_clothing_agnostic_mask(
     )
 
 
-# Backward-compatible alias
+# backward-compatible alias
 process_frame = generate_clothing_agnostic_mask
 
 

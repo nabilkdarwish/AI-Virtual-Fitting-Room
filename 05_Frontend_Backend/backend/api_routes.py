@@ -57,7 +57,6 @@ def create_api_router(service: LiveMirrorService, ws_manager: WebSocketManager) 
     async def get_status() -> dict[str, Any]:
         return service.sessions.snapshot()
 
-    # ---- Catalog Endpoints ----
 
     @router.get("/api/catalog")
     async def get_catalog(
@@ -93,7 +92,6 @@ def create_api_router(service: LiveMirrorService, ws_manager: WebSocketManager) 
             headers={"Cache-Control": "public, max-age=3600"},
         )
 
-    # ---- Session & Mirror Control Endpoints ----
 
     @router.post("/api/session/start")
     async def start_session(req: StartRequest) -> dict[str, Any]:
@@ -155,7 +153,6 @@ def create_api_router(service: LiveMirrorService, ws_manager: WebSocketManager) 
         await ws_manager.broadcast("state", state)
         return state
 
-    # ---- Photo Upload & Lookbook Snapshots ----
 
     @router.post("/api/tryon/upload")
     async def upload_photo(file: UploadFile = File(...)) -> dict[str, Any]:
@@ -193,7 +190,6 @@ def create_api_router(service: LiveMirrorService, ws_manager: WebSocketManager) 
             raise HTTPException(status_code=404, detail="Snapshot not found.")
         return FileResponse(str(path))
 
-    # ---- Voice Control ----
 
     @router.get("/api/voice/commands")
     async def list_voice_commands() -> dict[str, Any]:
@@ -205,7 +201,6 @@ def create_api_router(service: LiveMirrorService, ws_manager: WebSocketManager) 
         await ws_manager.broadcast("voice", result)
         return result
 
-    # ---- Video Stream (MJPEG) & Single Frame ----
 
     @router.get("/api/stream/video")
     async def stream_video() -> StreamingResponse:
@@ -230,7 +225,6 @@ def create_api_router(service: LiveMirrorService, ws_manager: WebSocketManager) 
             headers={"Cache-Control": "no-store"},
         )
 
-    # ---- Real-Time WebSocket (Control Events + Live Telemetry) ----
 
     @router.websocket("/ws/session")
     async def ws_session(ws: WebSocket) -> None:

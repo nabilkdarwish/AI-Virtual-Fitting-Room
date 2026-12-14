@@ -11,7 +11,7 @@ from typing import Any
 class VisionConfig:
     """Centralized configuration for laptop webcam capture, MediaPipe Pose, and smoothing."""
 
-    # Laptop webcam capture (Index 0 by default; video_path overrides webcam when set)
+    # laptop webcam capture (Index 0 by default; video_path overrides webcam when set)
     camera_index: int = 0
     video_path: str | None = None
     frame_width: int = 1280
@@ -20,7 +20,7 @@ class VisionConfig:
     loop_video: bool = False
     max_consecutive_read_failures: int = 5
 
-    # Preprocessing & mirror orientation
+    # preprocessing & mirror orientation
     mirror_flip: bool = True
     convert_to_rgb: bool = True
     include_original_frame: bool = False
@@ -34,7 +34,7 @@ class VisionConfig:
     static_image_mode: bool = False
     pose_model_path: str | None = None
 
-    # Temporal smoothing ("moving_average", "ema", "one_euro", "none")
+    # temporal smoothing ("moving_average", "ema", "one_euro", "none")
     smoothing_method: str = "moving_average"
     smoothing_window: int = 5
     ema_alpha: float = 0.35
@@ -42,12 +42,12 @@ class VisionConfig:
     one_euro_beta: float = 0.02
     one_euro_d_cutoff: float = 1.0
 
-    # Body continuity & human detection
+    # body continuity & human detection
     max_missing_frames: int = 5
     bbox_padding_norm: float = 0.06
     min_visible_points_for_person: int = 3
 
-    # Display & export
+    # display & export
     window_name: str = "Virtual Fitting Room Mirror - Pose & Landmarks"
     show_landmarks: bool = True
     show_skeleton: bool = True
@@ -114,7 +114,7 @@ def load_vision_config(config_path: str | Path | None = None) -> VisionConfig:
     if not isinstance(raw, dict):
         raise ValueError(f"YAML configuration in {path} must be a key-value mapping.")
 
-    # Support either flat VisionConfig keys or grouped sections
+    # support either flat VisionConfig keys or grouped sections
     flat: dict[str, Any] = {}
     if any(k in raw for k in ("source", "pose", "smoothing", "display", "export")):
         src = raw.get("source") or {}

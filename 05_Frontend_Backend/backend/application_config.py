@@ -44,10 +44,10 @@ class AppConfig:
     host: str = os.environ.get("VFR_HOST", "127.0.0.1")
     port: int = _env_int("VFR_PORT", 8000, 1, 65535)
 
-    # Only these browser origins may call the API (the UI itself is served same-origin).
+    # only these browser origins may call the API (the UI itself is served same-origin).
     cors_origins: tuple[str, ...] = field(default_factory=_default_cors_origins)
 
-    # Laptop webcam capture settings (gentle on CPU/GPU)
+    # laptop webcam capture settings (gentle on CPU/GPU)
     camera_index: int = _env_int("VFR_CAMERA_INDEX", 0, 0, 9)
     camera_fallback_indices: tuple[int, ...] = (0, 1, 2)
     camera_width: int = 640
@@ -56,16 +56,16 @@ class AppConfig:
     target_stream_fps: float = 20.0
     jpeg_quality: int = 86
 
-    # Upload limits
+    # upload limits
     max_upload_bytes: int = 15 * 1024 * 1024
     max_upload_side_px: int = 960
 
-    # Default selections
+    # default selections
     default_top_id: str = "HDM_W01"
     default_device: str = os.environ.get("VFR_DEVICE", "auto")
     tps_grid_stride: int = 8
 
-    # Paths
+    # paths
     project_root: Path = PROJECT_ROOT
     frontend_dir: Path = FRONTEND_DIR
     snapshots_dir: Path = SNAPSHOTS_DIR

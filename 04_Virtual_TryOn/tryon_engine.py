@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-# Keep laptop CPU & cooling fans quiet during continuous real-time webcam operation
+# keep laptop CPU & cooling fans quiet during continuous real-time webcam operation
 os.environ.setdefault("OMP_NUM_THREADS", "4")
 os.environ.setdefault("MKL_NUM_THREADS", "4")
 
@@ -38,9 +38,9 @@ cv2.setNumThreads(2)
 class TryOnFrameOutput:
     """Complete per-frame output returned by VirtualTryOnEngine to demos and 05_Frontend_Backend."""
 
-    output_bgr: np.ndarray  # Final view-mode BGR frame ready for display / streaming
-    output_rgb: np.ndarray  # Native-resolution try-on RGB frame
-    original_bgr: np.ndarray  # Mirrored/processed input camera BGR frame
+    output_bgr: np.ndarray  # final view-mode BGR frame ready for display / streaming
+    output_rgb: np.ndarray  # native-resolution try-on RGB frame
+    original_bgr: np.ndarray  # mirrored/processed input camera BGR frame
     person_detected: bool
     active_garment_ids: list[str]
     active_mode: str  # "ai_neural" | "geometric_fast" | "outfit_layered" | "passthrough"
@@ -172,7 +172,7 @@ class VirtualTryOnEngine:
         self._ip_mod = importlib.import_module("02_Image_Processing")
         self._ai_mod = importlib.import_module("03_AI_Models")
 
-        # Separate live (smoothed, mirrored) and static-photo (unsmoothed, unmirrored) CV processors
+        # separate live (smoothed, mirrored) and static-photo (unsmoothed, unmirrored) CV processors
         self._fp_live = FrameProcessor(
             config=VisionConfig(
                 headless=True,
@@ -189,12 +189,12 @@ class VirtualTryOnEngine:
             )
         )
 
-        # Async background segmentation for live video + full-res synchronous segmentation for static photos
+        # async background segmentation for live video + full-res synchronous segmentation for static photos
         self._ip_worker = _AsyncSegmentationWorker(self._ip_mod, target_size=config.async_mask_resolution)
         self._ip_static = self._ip_mod.ImageProcessingPipeline(config=self._ip_mod.DEFAULT_CONFIG)
         self._mask_stabilizer = _MaskTemporalStabilizer(alpha=0.35)
 
-        # 04_Virtual_TryOn core subsystems (fast stride=8 live TPS + full outfit renderer + HD compositor)
+        # 04_Virtual_TryOn core subsystems
         live_prep_cfg = TryOnConfig(
             tps_grid_stride=max(4, min(8, config.tps_grid_stride * 2)) if config.tps_grid_stride <= 4 else config.tps_grid_stride,
             alignment_smoothing_alpha=config.alignment_smoothing_alpha,
@@ -204,18 +204,18 @@ class VirtualTryOnEngine:
         )
         self.prep_top = GarmentPreparationPipeline(config=live_prep_cfg)
         self.prep_bottom = GarmentPreparationPipeline(config=live_prep_cfg)
-        # Share the exact same catalog & RGBA cache between top and bottom preparation pipelines
+        # share the exact same catalog & RGBA cache between top and bottom preparation pipelines
         self.prep_bottom.loader = self.prep_top.loader
         self.loader = self.prep_top.loader
 
         self.renderer = GarmentRenderer(config=config)
         self.compositor = TryOnCompositor(config=config)
 
-        # Lazy-loaded 03_AI_Models refiner (CUDA FP16 + auto CPU fallback)
+        # lazy-loaded 03_AI_Models refiner (CUDA FP16 + auto CPU fallback)
         self._ai_model: Any | None = None
         self._ai_load_error: str | None = None
 
-        # Active session selection & static-photo cache
+        # active session selection & static-photo cache
         self._lock = threading.RLock()
         self._active_top_id: str | None = None
         self._active_bottom_id: str | None = None
@@ -247,7 +247,6 @@ class VirtualTryOnEngine:
                 self._ai_load_error = str(exc)
         return self._ai_model
 
-    # ---- Catalog & Session Management (for demos & 05_Frontend_Backend) ----
 
     def list_catalog(
         self,
@@ -332,7 +331,6 @@ class VirtualTryOnEngine:
                 **self._last_status,
             }
 
-    # ---- Core Real-Time Frame Processing ----
 
     def _project_live_masks(
         self,
@@ -423,7 +421,7 @@ class VirtualTryOnEngine:
         elif garment.clothing_type == "Tops" and "upper_agnostic_mask" in ip_out:
             slot_ip["agnostic_mask"] = ip_out["upper_agnostic_mask"]
 
-        # Keep the inpainting image aligned with the slot-specific mask selected above.
+        # keep the inpainting image aligned with the slot-specific mask selected above.
         if "agnostic_mask" in slot_ip and slot_ip.get("processed_frame") is not None:
             slot_ip["clothing_agnostic_image"] = self._ip_mod.create_agnostic_image(
                 slot_ip["processed_frame"], slot_ip["agnostic_mask"]
@@ -477,7 +475,7 @@ class VirtualTryOnEngine:
         with self._lock:
             run_ai = self._enable_ai if use_ai is None else bool(use_ai)
 
-            # Resolve garments to wear (explicit args override active session slots)
+            # resolve garments to wear (explicit args override active session slots)
             eff_top: LoadedGarment | None = None
             eff_bottom: LoadedGarment | None = None
             if garment_id is not None:
@@ -505,13 +503,13 @@ class VirtualTryOnEngine:
             if eff_top is not None and eff_top.clothing_type == "Dresses" and eff_bottom is not None:
                 raise ValueError("A Dress is a full-body garment and cannot be combined with Bottoms.")
 
-            # 1. Stage 01 — Computer Vision (Human Detection + Pose + Tracking)
+            # stage 01 - Computer Vision (Human Detection + Pose + Tracking)
             t_cv0 = time.perf_counter()
             static_sig: tuple[int, int, int] | None = None
             if live_mode:
                 cv_res = self._fp_live.process_frame(frame_bgr)
             else:
-                # Lightweight deterministic fingerprint for static studio photo reuse (avoids redundant 230ms loops)
+                # lightweight deterministic fingerprint for static studio photo reuse
                 static_sig = (
                     frame_bgr.shape[0],
                     frame_bgr.shape[1],
@@ -528,7 +526,7 @@ class VirtualTryOnEngine:
             orig_rgb, kp_dict = cv_res.to_handoff_tuple()
             orig_bgr = cv2.cvtColor(orig_rgb, cv2.COLOR_RGB2BGR)
 
-            # Passthrough cleanly if no garment selected or no person detected
+            # passthrough cleanly if no garment selected or no person detected
             if (eff_top is None and eff_bottom is None) or not cv_res.person_detected:
                 tot_ms = (time.perf_counter() - t_total0) * 1000.0
                 return TryOnFrameOutput(
@@ -546,7 +544,7 @@ class VirtualTryOnEngine:
                     live_fps=round(self._smoothed_fps, 1),
                 )
 
-            # 2. Stage 02 — Image Processing (Async 256x256 in live mode, Cached Sync 512x512 on static photos)
+            # stage 02 - Image Processing (Async 256x256 in live mode, Cached Sync 512x512 on static photos)
             t_ip0 = time.perf_counter()
             if eff_bottom is not None and eff_top is None:
                 primary_ctype = "Bottoms"
@@ -582,14 +580,14 @@ class VirtualTryOnEngine:
                     self._static_ip_cache[ip_key] = ip_out
             ip_ms = (time.perf_counter() - t_ip0) * 1000.0
 
-            # 3. Stage 04 Alignment/Warping + Stage 03 AI Models + Stage 04 Rendering
+            # stage 04 Alignment/Warping + Stage 03 AI Models + Stage 04 Rendering
             active_ids: list[str] = []
             warp_ms = 0.0
             render_ms = 0.0
             final_layer: RenderedTryOnLayer
 
             if eff_bottom is not None and eff_top is not None:
-                # Full Outfit Mode: render Pants FIRST, then render Top cleanly OVER the waistband!
+                # full Outfit Mode: render Pants FIRST, then render Top cleanly OVER the waistband.
                 b_layer, w_b, r_b = self._render_single_layer(
                     self.prep_bottom,
                     eff_bottom,
@@ -636,7 +634,7 @@ class VirtualTryOnEngine:
                 )
                 active_ids = [str(eff_top.metadata.get("product_id", "top"))]
 
-            # 4. Stage 04 Compositor — Un-pad back to 100%-native HD camera resolution (ZERO black bars!)
+            # stage 04 Compositor - Un-pad back to 100%-native HD camera resolution (ZERO black bars.)
             comp: CompositedFrame = self.compositor.composite(
                 original_rgb=orig_rgb,
                 rendered_layer=final_layer,

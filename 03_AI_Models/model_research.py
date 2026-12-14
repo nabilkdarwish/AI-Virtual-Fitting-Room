@@ -14,7 +14,7 @@ class VTONModelSpec:
 
     model_id: str
     display_name: str
-    family: str  # Diffusion | GAN / ALIAS | Attention U-Net Composition
+    family: str  # diffusion | GAN / ALIAS | Attention U-Net Composition
     reference_paper: str
     license_summary: str
     native_resolution: str

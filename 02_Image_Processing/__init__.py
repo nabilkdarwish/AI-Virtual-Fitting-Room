@@ -91,11 +91,11 @@ except ImportError:
     )
 
 __all__ = [
-    # Config
+    # config
     "DEFAULT_CONFIG",
     "VTON_HIGHRES_CONFIG",
     "ImageProcessingConfig",
-    # 1. Camera Frame Quality & Lighting Enhancement
+    # camera Frame Quality & Lighting Enhancement
     "enhance_camera_frame",
     "adjust_lighting_and_contrast",
     "preprocess_frame",
@@ -104,12 +104,12 @@ __all__ = [
     "resize_with_padding",
     "map_keypoints_to_resized",
     "validate_rgb_image",
-    # 2. Human Segmentation
+    # human Segmentation
     "isolate_person_from_background",
     "segment_human",
     "HumanSegmenter",
     "HumanSegmentationResult",
-    # 3. Clothing & Clothing-Agnostic Mask Generation
+    # clothing & Clothing-Agnostic Mask Generation
     "detect_clothing_region",
     "segment_clothing",
     "generate_clothing_agnostic_mask",
@@ -119,13 +119,13 @@ __all__ = [
     "parse_body_parts",
     "detect_skin_mask",
     "ImageProcessingPipeline",
-    # 4. Mask Morphological Refinement & Edge Feathering
+    # mask Morphological Refinement & Edge Feathering
     "refine_and_feather_mask",
     "refine_mask_morphology",
     "feather_mask_edges",
     "dilate_mask",
     "erode_mask",
-    # 5. Team Handoff (Nabil & Mohamed Alaa)
+    # team Handoff (Nabil & Mohamed Alaa)
     "deliver_to_ai_models",
     "deliver_to_virtual_tryon",
     "format_payload_for_ai_models",

@@ -27,22 +27,20 @@ from stream_service import LiveMirrorService  # noqa: E402
 from voice_controller import VoiceCommandController  # noqa: E402
 
 
-# ---------------------------------------------------------------------------
-# Unit tests: VoiceCommandController
-# ---------------------------------------------------------------------------
+# unit tests: VoiceCommandController
 
 
 def test_voice_controller_english_arabic_and_word_boundaries() -> None:
     vc = VoiceCommandController()
 
-    # Whole-word check: "stop" / "laptop" must NOT falsely match "top" filter
+    # whole-word check: "stop" / "laptop" must NOT falsely match "top" filter
     a_stop = vc.parse_command("stop camera")
     assert a_stop.action == "stop_mirror"
 
     a_laptop = vc.parse_command("turn off my laptop")
     assert a_laptop.action == "unknown"
 
-    # Arabic normalization + prefixes
+    # arabic normalization + prefixes
     a_next = vc.parse_command("اللّي بعده")
     assert a_next.action == "next"
 
@@ -64,9 +62,7 @@ def test_voice_controller_english_arabic_and_word_boundaries() -> None:
     assert len(vc.supported_commands()) >= 10
 
 
-# ---------------------------------------------------------------------------
-# Unit tests: SessionManager & DisplayController
-# ---------------------------------------------------------------------------
+# unit tests: SessionManager & DisplayController
 
 
 def test_session_manager_validation_and_client_isolation() -> None:
@@ -105,9 +101,7 @@ def test_display_controller_snapshots_and_traversal_defense(tmp_path: Path) -> N
     assert dc.resolve_snapshot_path("missing.png") is None
 
 
-# ---------------------------------------------------------------------------
-# Unit tests: LiveMirrorService camera fallback, slot rules & MJPEG stream
-# ---------------------------------------------------------------------------
+# unit tests: LiveMirrorService camera fallback, slot rules & MJPEG stream
 
 
 @dataclass
@@ -200,20 +194,20 @@ def test_live_mirror_service_mock_camera_slots_and_mjpeg(tmp_path: Path) -> None
         adult_image_provider=lambda: np.full((120, 160, 3), 210, dtype=np.uint8),
     )
     try:
-        # Webcam fallback from index 0 -> index 1
+        # webcam fallback from index 0 -> index 1
         st = svc.start_mirror("webcam")
         assert st["mirror_running"] is True
         assert st["source_mode"] == "webcam"
         assert st["camera_available"] is True
         assert svc.camera_open
 
-        # Stop mirror releases camera handle immediately
+        # stop mirror releases camera handle immediately
         st_stop = svc.stop_mirror()
         assert st_stop["mirror_running"] is False
         assert not svc.camera_open
         assert created_cams[0].released is True
 
-        # Mutual exclusion between Dress and Bottoms + slot mismatch guard
+        # mutual exclusion between Dress and Bottoms + slot mismatch guard
         svc.select_garment(product_id="B1")
         assert svc.sessions.get_state().bottom_id == "B1"
         svc.select_garment(product_id="D1")
@@ -222,7 +216,7 @@ def test_live_mirror_service_mock_camera_slots_and_mjpeg(tmp_path: Path) -> None
         with pytest.raises(ValueError):
             svc.select_garment(product_id="B1", slot="top")
 
-        # Async MJPEG generator produces multipart JPEG frame cleanly
+        # async MJPEG generator produces multipart JPEG frame cleanly
         async def _read_one() -> bytes:
             gen = svc.mjpeg_stream()
             try:
@@ -259,9 +253,7 @@ def test_live_mirror_service_falls_back_when_all_cameras_fail(tmp_path: Path) ->
         svc.close()
 
 
-# ---------------------------------------------------------------------------
-# Full E2E integration test with real VirtualTryOnEngine & FastAPI routes
-# ---------------------------------------------------------------------------
+# full E2E integration test with real VirtualTryOnEngine & FastAPI routes
 
 
 def test_full_backend_rest_voice_snapshot_and_websocket(tmp_path: Path) -> None:
@@ -270,7 +262,7 @@ def test_full_backend_rest_voice_snapshot_and_websocket(tmp_path: Path) -> None:
     app = create_app(config=cfg, lazy_engine=True)
 
     with TestClient(app) as client:
-        # 1. Health & HTML UI served cleanly
+        # health & HTML UI served cleanly
         r_health = client.get("/api/health")
         assert r_health.status_code == 200
         assert r_health.json()["status"] == "ok"
@@ -279,7 +271,7 @@ def test_full_backend_rest_voice_snapshot_and_websocket(tmp_path: Path) -> None:
         assert r_idx.status_code == 200
         assert "ATELIER" in r_idx.text
 
-        # 2. Catalog & Filters (All 4 categories + Bottoms + Colors + Modesty enforced)
+        # catalog & Filters (All 4 categories + Bottoms + Colors + Modesty enforced)
         r_filters = client.get("/api/catalog/filters?hd_only=false")
         assert r_filters.status_code == 200
         fdata = r_filters.json()
@@ -297,7 +289,7 @@ def test_full_backend_rest_voice_snapshot_and_websocket(tmp_path: Path) -> None:
         assert r_img.headers["content-type"].startswith("image/")
         assert client.get("/api/catalog/image/NON_EXISTENT_ID").status_code == 404
 
-        # 3. Select Full Outfit (Top + Bottom simultaneously) & view modes
+        # select Full Outfit (Top + Bottom simultaneously) & view modes
         assert client.post("/api/session/select", json={"product_id": "HDM_W01"}).json()["top_id"] == "HDM_W01"
         r_sel_bot = client.post("/api/session/select", json={"product_id": "HDM_B01"})
         assert r_sel_bot.status_code == 200
@@ -315,7 +307,7 @@ def test_full_backend_rest_voice_snapshot_and_websocket(tmp_path: Path) -> None:
         assert r_view.json()["view_mode"] == "split"
         assert r_view.json()["render_mode"] == "fast"
 
-        # 4. Single frame render works cleanly in Studio Photo mode (Full Outfit!)
+        # single frame render works cleanly in Studio Photo mode (Full Outfit.)
         r_start = client.post("/api/session/start", json={"source_mode": "kids_photo"})
         assert r_start.status_code == 200
         assert r_start.json()["mirror_running"] is True
@@ -325,12 +317,12 @@ def test_full_backend_rest_voice_snapshot_and_websocket(tmp_path: Path) -> None:
         assert r_frame.headers["content-type"] == "image/jpeg"
         assert len(r_frame.content) > 5000
 
-        # Next / Prev stepping & voice catalog endpoint
+        # next / Prev stepping & voice catalog endpoint
         assert client.get("/api/voice/commands").status_code == 200
         assert client.post("/api/session/next").status_code == 200
         assert client.post("/api/session/prev").status_code == 200
 
-        # 5. Bilingual Voice Commands (English + Arabic)
+        # bilingual Voice Commands (English + Arabic)
         r_v1 = client.post("/api/voice/command", json={"transcript": "next item"})
         assert r_v1.status_code == 200
         assert r_v1.json()["voice_action"]["action"] == "next"
@@ -345,14 +337,14 @@ def test_full_backend_rest_voice_snapshot_and_websocket(tmp_path: Path) -> None:
         assert r_v3.json()["voice_action"]["action"] == "set_view"
         assert r_v3.json()["state"]["view_mode"] == "split"
 
-        # 6. Lookbook Snapshot save + list + fetch + path traversal block
+        # lookbook Snapshot save + list + fetch + path traversal block
         r_snap = client.post("/api/session/snapshot")
         assert r_snap.status_code == 200
         snap_name = r_snap.json()["filename"]
         assert client.get(f"/api/snapshots/{snap_name}").status_code == 200
         assert client.get("/api/snapshots/..%2Fmain.py").status_code == 404
 
-        # 7. Photo Upload endpoint works cleanly & rejects bad payloads
+        # photo Upload endpoint works cleanly & rejects bad payloads
         assert client.post("/api/tryon/upload", files={"file": ("bad.jpg", b"notanimage", "image/jpeg")}).status_code == 400
         fake_img = np.full((320, 240, 3), 210, dtype=np.uint8)
         ok, enc = cv2.imencode(".jpg", fake_img)
@@ -364,7 +356,7 @@ def test_full_backend_rest_voice_snapshot_and_websocket(tmp_path: Path) -> None:
         assert r_up.status_code == 200
         assert r_up.json()["source_mode"] == "uploaded"
 
-        # 8. WebSocket session sync + split + ping
+        # WebSocket session sync + split + ping
         with client.websocket_connect("/ws/session") as ws:
             first = ws.receive_json()
             assert first["type"] == "state"
@@ -375,7 +367,7 @@ def test_full_backend_rest_voice_snapshot_and_websocket(tmp_path: Path) -> None:
             pong = ws.receive_json()
             assert pong["type"] in ("pong", "telemetry", "state")
 
-        # 9. Reset & Clean Stop Mirror release resources
+        # reset & Clean Stop Mirror release resources
         r_reset = client.post("/api/session/reset")
         assert r_reset.status_code == 200
         assert r_reset.json()["top_id"] is None and r_reset.json()["bottom_id"] is None

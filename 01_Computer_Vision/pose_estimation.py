@@ -18,7 +18,7 @@ except ImportError:
     from vision_config import VisionConfig
 
 
-# Full 33 MediaPipe Pose landmarks (0..32)
+# full 33 MediaPipe Pose landmarks (0..32)
 MEDIAPIPE_33_LANDMARKS: dict[int, str] = {
     0: "nose",
     1: "left_eye_inner",
@@ -270,7 +270,7 @@ def compute_torso_metrics(
             raw_hc_x = sc_x
             raw_hc_y = float(vis_hip.y)
         else:
-            # Close-up laptop view where waist/hips sit near or below the bottom frame edge.
+            # close-up laptop view where waist/hips sit near or below the bottom frame edge.
             est_torso_h_px = 1.45 * sw_px
             raw_hc_x = sc_x
             raw_hc_y = sc_y + est_torso_h_px / float(max(frame_height - 1, 1))
@@ -278,7 +278,7 @@ def compute_torso_metrics(
         hc_y = clamp01(raw_hc_y)
         both_hips_visible = False
 
-    # Anatomical chest (~30% from shoulders to hips) & waist (~82% from shoulders to hips)
+    # anatomical chest (~30% from shoulders to hips) & waist (~82% from shoulders to hips)
     chest_x = clamp01(sc_x + 0.30 * (raw_hc_x - sc_x))
     chest_y = clamp01(sc_y + 0.30 * (raw_hc_y - sc_y))
     waist_x = clamp01(sc_x + 0.82 * (raw_hc_x - sc_x))

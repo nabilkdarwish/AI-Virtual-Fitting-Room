@@ -54,7 +54,7 @@ class _MockPose33Detector(BasePoseDetector):
 
         lms = {}
         for idx, name in MEDIAPIPE_33_LANDMARKS.items():
-            # Deterministic body coordinates centered in torso
+            # deterministic body coordinates centered in torso
             x = 0.50
             y = 0.50
             if name == "left_shoulder":
@@ -162,14 +162,14 @@ class TestPoseAndTrackingPipeline(unittest.TestCase):
         self.assertEqual(
             (s2.track_id, s2.status, s2.frames_tracked), (1, "TRACKING", 2)
         )
-        # Brief 1-frame drop keeps same track_id and does NOT reset smoother
+        # brief 1-frame drop keeps same track_id and does NOT reset smoother
         s3 = tracker.update(False, {})
         self.assertEqual(
             (s3.status, s3.should_reset_smoother), ("LOST_TEMPORARILY", False)
         )
         s4 = tracker.update(True, lms)
         self.assertEqual((s4.track_id, s4.status), (1, "REACQUIRED"))
-        # Missing for > 2 frames resets track & signals smoother reset
+        # missing for > 2 frames resets track & signals smoother reset
         tracker.update(False, {})
         tracker.update(False, {})
         s_lost = tracker.update(False, {})
@@ -186,18 +186,18 @@ class TestPoseAndTrackingPipeline(unittest.TestCase):
             smoothing_method="moving_average",
             headless=True,
         )
-        # Distinct BGR colors on left vs right to prove mirror + RGB swap
+        # distinct BGR colors on left vs right to prove mirror + RGB swap
         bright_bgr = np.zeros((100, 160, 3), dtype=np.uint8)
         bright_bgr[:, :80] = [
             10,
             20,
             200,
-        ]  # Blue=10, Green=20, Red=200 on original left
+        ]  # blue=10, Green=20, Red=200 on original left
         bright_bgr[:, 80:] = [
             200,
             50,
             30,
-        ]  # Blue=200, Green=50, Red=30 on original right
+        ]  # blue=200, Green=50, Red=30 on original right
         dark_bgr = np.zeros((100, 160, 3), dtype=np.uint8)
 
         det = _MockPose33Detector()
@@ -215,7 +215,7 @@ class TestPoseAndTrackingPipeline(unittest.TestCase):
 
         r0 = outputs[0]
         frame_rgb, kp = r0.to_handoff_tuple()
-        # Mirrored RGB frame: original right [B=200, G=50, R=30] -> mirrored left in RGB=[30, 50, 200]
+        # mirrored RGB frame: original right [B=200, G=50, R=30] -> mirrored left in RGB=[30, 50, 200]
         self.assertEqual(frame_rgb[0, 0].tolist(), [30, 50, 200])
         self.assertTrue(kp["person_detected"])
         self.assertIn("chest", kp)
@@ -225,7 +225,7 @@ class TestPoseAndTrackingPipeline(unittest.TestCase):
         self.assertIn("left", kp["wrists"])
         self.assertEqual(len(kp["landmarks_33"]), 33)
 
-        # Frame 1: user out of frame -> safe empty state & NO_PERSON_DETECTED
+        # frame 1: user out of frame -> safe empty state & NO_PERSON_DETECTED
         r1 = outputs[1]
         self.assertFalse(r1.person_detected)
         self.assertEqual(
@@ -233,7 +233,7 @@ class TestPoseAndTrackingPipeline(unittest.TestCase):
         )
         self.assertEqual(r1.keypoints_dict["landmarks_33"], {})
 
-        # Built-in JSON serialization check
+        # built-in JSON serialization check
         raw_json = json.loads(r0.to_json())
         self.assertTrue(raw_json["person_detected"])
         self.assertEqual(raw_json["color_space"], "RGB")
@@ -294,7 +294,7 @@ class TestPoseAndTrackingPipeline(unittest.TestCase):
                 x, y = 0.62, 0.35
             elif name in ("left_hip", "right_hip"):
                 x = 0.40 if name == "left_hip" else 0.60
-                y = 1.02  # Clipped below frame edge in close-up
+                y = 1.02  # clipped below frame edge in close-up
             fake_lms.append(types.SimpleNamespace(x=x, y=y, z=-0.02, visibility=vis))
 
         created_instances = []

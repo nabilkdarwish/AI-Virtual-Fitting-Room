@@ -36,10 +36,10 @@ except ImportError:
     )
 
 __all__ = [
-    # Config
+    # config
     "ModelConfig",
     "DEFAULT_MODEL_CONFIG",
-    # Research & Hardware Feasibility
+    # research & Hardware Feasibility
     "VTONModelSpec",
     "VTON_MODEL_CANDIDATES",
     "detect_local_hardware",
@@ -47,25 +47,25 @@ __all__ = [
     "select_best_model_for_hardware",
     "generate_research_comparison_markdown",
     "export_research_report",
-    # Unified Interface
+    # unified Interface
     "BaseVTONModel",
     "TryOnInferenceRequest",
     "TryOnInferenceResult",
-    # Loader & Architecture
+    # loader & Architecture
     "TryOnRefinerUNet",
     "LoadedModelHandle",
     "ModelLoader",
     "resolve_device",
-    # Manager & VRAM Telemetry
+    # manager & VRAM Telemetry
     "VRAMSnapshot",
     "ModelManager",
     "get_vram_snapshot",
     "clear_gpu_cache",
-    # Inference
+    # inference
     "TryOnRefinerVTONModel",
     "pack_refiner_tensors",
     "run_vton_inference",
-    # Evaluation
+    # evaluation
     "evaluate_tryon_pair",
     "benchmark_model_latency",
     "run_full_evaluation",

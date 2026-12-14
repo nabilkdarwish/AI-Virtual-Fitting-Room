@@ -93,7 +93,7 @@ class FrameResult:
     human_detection: HumanDetectionResult | None = None
     tracking: TrackingState | None = None
     keypoints_dict: dict[str, Any] = field(default_factory=dict)
-    frame: np.ndarray | None = field(default=None, repr=False)  # Mirrored RGB frame
+    frame: np.ndarray | None = field(default=None, repr=False)  # mirrored RGB frame
     mirrored_bgr_frame: np.ndarray | None = field(default=None, repr=False)
     annotated_bgr_frame: np.ndarray | None = field(default=None, repr=False)
     original_bgr_frame: np.ndarray | None = field(default=None, repr=False)

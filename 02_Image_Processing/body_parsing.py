@@ -28,7 +28,7 @@ except ImportError:
     from image_processing_config import DEFAULT_CONFIG, ImageProcessingConfig
     from preprocessing import validate_rgb_image
 
-# Semantic label IDs for body_parse_map
+# semantic label IDs for body_parse_map
 LABEL_BACKGROUND = 0
 LABEL_HEAD_NECK = 1
 LABEL_TORSO = 2
@@ -76,7 +76,7 @@ def _detect_headwear_mask(
     raw_face = (multiclass_map == MP_CLASS_FACE_SKIN) & in_person
     clothes_mask = (multiclass_map == MP_CLASS_CLOTHES) & in_person
 
-    # If pose shoulders exist, exclude any stray face detections below shoulder level (e.g. background people)
+    # if pose shoulders exist, exclude any stray face detections below shoulder level
     shoulder_limit_y: float | None = None
     sw_est: float | None = None
     nose_pt: tuple[float, float] | None = None
@@ -93,7 +93,7 @@ def _detect_headwear_mask(
     if np.count_nonzero(raw_face) < 20 or not np.any(clothes_mask):
         return np.zeros((h, w), dtype=np.uint8)
 
-    # Isolate ONLY the single primary user's face component (never merge with classmates in background!)
+    # isolate ONLY the single primary user's face component
     n_lbl, labels, stats, centroids = cv2.connectedComponentsWithStats(
         raw_face.astype(np.uint8) * 255, connectivity=8
     )
@@ -130,7 +130,7 @@ def _detect_headwear_mask(
     upper_head_band = in_head_cols & (ys_grid <= fy0 + 0.45 * fh)
     upper_cloth_px = int(np.count_nonzero(clothes_mask & upper_head_band))
 
-    # Non-hijabi outfits have virtually zero clothes pixels wrapping around the upper face/crown
+    # non-hijabi outfits have virtually zero clothes pixels wrapping around the upper face/crown
     if upper_cloth_px < 100 or (upper_cloth_px / float(np.count_nonzero(face_mask))) < 0.20:
         return np.zeros((h, w), dtype=np.uint8)
 
@@ -158,7 +158,7 @@ def _infer_fallback_keypoints(
     h = max(1.0, y_max - y_min)
     cx = (x_min + x_max) / 2.0
 
-    # Anchor shoulder line using semantic clothes BELOW the head/headwear (handles children & hijabs alike)
+    # anchor shoulder line using semantic clothes BELOW the head/headwear
     shoulder_y = y_min + 0.19 * h
     head_bottom_y = y_min + 0.15 * h
     if multiclass_map is not None:
@@ -193,7 +193,7 @@ def _infer_fallback_keypoints(
             shoulder_y = float(min(y_end, head_bottom_y + max(4, int(0.04 * h))))
 
     head_h = max(16.0, head_bottom_y - y_min)
-    # Use vertical body-to-head ratio (weight-invariant!) to distinguish full-body vs close-up
+    # use vertical body-to-head ratio (weight-invariant.) to distinguish full-body vs close-up
     is_tall_body = (h / head_h) >= 4.2 or (h / w) >= 1.85
     hip_y = min(y_max, y_min + (0.52 * h if is_tall_body else 0.78 * h))
     elbow_y = shoulder_y + 0.48 * (hip_y - shoulder_y)
@@ -302,7 +302,7 @@ def parse_body_parts(
         lh = kp.get("left_hip", (ls[0], min(h - 1.0, ls[1] + 1.45 * shoulder_width)))
         rh = kp.get("right_hip", (rs[0], min(h - 1.0, rs[1] + 1.45 * shoulder_width)))
     elif keypoints_dict and "hip_center" in keypoints_dict:
-        # Close-up laptop framing: reuse 01_Computer_Vision estimated hip_center when hips are clipped
+        # close-up laptop framing: reuse 01_Computer_Vision estimated hip_center when hips are clipped
         hc_y = min(h - 1.0, float(keypoints_dict["hip_center"][1]))
         lh = (ls[0], hc_y)
         rh = (rs[0], hc_y)
@@ -314,7 +314,7 @@ def parse_body_parts(
         min(h - 1, round(hip_y + config.torso_bottom_pad_ratio * shoulder_width))
     )
 
-    # Measure actual silhouette width across torso and hips (adapts to slim/heavy weights)
+    # measure actual silhouette width across torso and hips (adapts to slim/heavy weights)
     ys_person, _ = np.where(person_bin > 0)
     person_y_min, person_y_max = int(ys_person.min()), int(ys_person.max())
     person_h = max(1.0, float(person_y_max - person_y_min))
@@ -333,7 +333,7 @@ def parse_body_parts(
     else:
         build_category = "medium"
 
-    # Semantic cues from MediaPipe Multiclass when available
+    # semantic cues from MediaPipe Multiclass when available
     semantic_clothes_mask = empty_mask.copy()
     semantic_head_skin = empty_mask.copy()
     semantic_body_skin = empty_mask.copy()
@@ -346,7 +346,7 @@ def parse_body_parts(
             0,
         ).astype(np.uint8)
         if has_pose:
-            # Never allow stray background faces or hair misclassifications to invade the user's chest/torso
+            # never allow stray background faces or hair misclassifications to invade the user's chest/torso
             head_max_y = int(min(h, round(shoulder_mid[1] + 0.25 * shoulder_width)))
             semantic_head_skin[head_max_y:, :] = 0
         if np.any(headwear_mask):
@@ -358,7 +358,7 @@ def parse_body_parts(
             (multiclass_map == MP_CLASS_CLOTHES) & (headwear_mask == 0), 255, 0
         ).astype(np.uint8)
         raw_others = np.where(multiclass_map == MP_CLASS_OTHERS, 255, 0).astype(np.uint8)
-        # Protect large non-clothing accessories (shoes, sandals, glasses, bags, trophies)
+        # protect large non-clothing accessories (shoes, sandals, glasses, bags, trophies)
         # while ignoring tiny interior garment logos/prints
         semantic_others = _filter_large_components(
             raw_others, min_area=config.max_interior_other_hole_px
@@ -369,7 +369,7 @@ def parse_body_parts(
 
     skin_mask = cv2.bitwise_and(skin_mask, person_bin)
 
-    # 1. Head and neck protection mask + real head height measurement
+    # head and neck protection mask + real head height measurement
     if has_multiclass and np.any(semantic_head_skin):
         neck_skin = np.zeros((h, w), dtype=np.uint8)
         neck_y_limit = int(min(h, round(shoulder_mid[1] + 0.25 * body_scale)))
@@ -389,7 +389,7 @@ def parse_body_parts(
         head_mask[: max(0, min(h, neck_y)), x1:x2] = 255
 
     head_mask = cv2.bitwise_and(head_mask, person_bin)
-    # Measure head height strictly from hair+face (excluding low V-neck chest skin)
+    # measure head height strictly from hair+face (excluding low V-neck chest skin)
     if has_multiclass and np.any(semantic_head_skin):
         head_ys = np.where(cv2.bitwise_and(semantic_head_skin, person_bin) > 0)[0]
     else:
@@ -400,7 +400,7 @@ def parse_body_parts(
         else 0.16 * person_h
     )
 
-    # 2. Forearms & hands mask (adaptive to subject size / age / weight)
+    # forearms & hands mask (adaptive to subject size / age / weight)
     arms_mask = np.zeros((h, w), dtype=np.uint8)
     forearm_thickness = max(5, int(round(config.forearm_thickness_ratio * body_scale)))
     hand_radius = max(7, int(round(config.hand_radius_ratio * body_scale)))
@@ -419,14 +419,14 @@ def parse_body_parts(
             cv2.circle(arms_mask, _pt_int(wrist), hand_radius, 255, thickness=-1)
     arms_mask = cv2.bitwise_and(arms_mask, person_bin)
 
-    # Strict non-clothing protection: head/hair/neck + exposed body skin + shoes/accessories
+    # strict non-clothing protection: head/hair/neck + exposed body skin + shoes/accessories
     if has_multiclass:
         preserve_mask = cv2.bitwise_or(head_mask, semantic_body_skin)
         preserve_mask = cv2.bitwise_or(preserve_mask, semantic_others)
     else:
         arms_skin = cv2.bitwise_and(arms_mask, skin_mask)
         preserve_mask = cv2.bitwise_or(head_mask, arms_skin)
-        # Protect exposed lower legs/ankles below knee level in non-multiclass fallback
+        # protect exposed lower legs/ankles below knee level in non-multiclass fallback
         if person_h / max(head_height_px, 16.0) >= 4.2:
             lower_leg_zone = np.zeros((h, w), dtype=np.uint8)
             lower_leg_zone[int(round(person_y_min + 0.65 * person_h)) :, :] = 255
@@ -443,7 +443,7 @@ def parse_body_parts(
                 if elbow is not None:
                     vx, vy = hx - float(elbow[0]), hy - float(elbow[1])
                     vlen = max(1e-3, float(np.hypot(vx, vy)))
-                    # Offset protection slightly past the wrist joint onto the palm/fingers, not sleeve cuffs
+                    # offset protection slightly past the wrist joint onto the palm/fingers, not sleeve cuffs
                     hx += (vx / vlen) * (0.45 * hand_radius)
                     hy += (vy / vlen) * (0.45 * hand_radius)
                 cv2.circle(
@@ -455,7 +455,7 @@ def parse_body_parts(
                 )
     preserve_mask = cv2.bitwise_and(preserve_mask, person_bin)
 
-    # 3. Adaptive torso polygon (respects wide/heavy waist/hips as well as slim children)
+    # adaptive torso polygon (respects wide/heavy waist/hips as well as slim children)
     torso_pad_x = config.torso_width_pad_ratio * body_scale
     torso_pad_y = config.torso_bottom_pad_ratio * shoulder_width
 
@@ -481,13 +481,13 @@ def parse_body_parts(
     torso_mask = cv2.bitwise_and(torso_mask, person_bin)
     torso_mask = cv2.bitwise_and(torso_mask, cv2.bitwise_not(preserve_mask))
 
-    # 4. Lower-body region mask (from waist/hips down to ankles, excluding shoes & skin)
+    # lower-body region mask (from waist/hips down to ankles, excluding shoes & skin)
     lower_region_mask = np.zeros((h, w), dtype=np.uint8)
     lower_start_y = max(0, int(round(hip_y - 0.05 * person_h)))
     lower_region_mask[lower_start_y:, :] = person_bin[lower_start_y:, :]
     lower_region_mask = cv2.bitwise_and(lower_region_mask, cv2.bitwise_not(preserve_mask))
 
-    # 5. Semantic body_parse_map
+    # semantic body_parse_map
     body_parse_map = np.zeros((h, w), dtype=np.uint8)
     body_parse_map[person_bin > 0] = LABEL_LOWER_BODY
     body_parse_map[torso_mask > 0] = LABEL_TORSO

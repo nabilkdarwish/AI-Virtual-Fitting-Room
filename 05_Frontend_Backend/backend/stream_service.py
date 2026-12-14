@@ -124,13 +124,13 @@ class LiveMirrorService:
         self._latest_jpeg: bytes | None = None
         self._frame_seq: int = 0
 
-        # Static studio images (loaded lazily on first need)
+        # static studio images (loaded lazily on first need)
         self._adult_bgr: np.ndarray | None = None
         self._kids_bgr: np.ndarray | None = None
         self._uploaded_bgr: np.ndarray | None = None
         self._upload_counter: int = 0
 
-        # Camera + background worker state
+        # camera + background worker state
         self._cam: Any | None = None
         self._cam_lock = threading.RLock()
         self._wake_event = threading.Event()
@@ -145,7 +145,6 @@ class LiveMirrorService:
         self._thread = threading.Thread(target=self._worker_loop, name="vfr-mirror-worker", daemon=True)
         self._thread.start()
 
-    # ---- Engine ----
 
     def _ensure_engine(self) -> Any:
         with self._engine_lock:
@@ -164,7 +163,6 @@ class LiveMirrorService:
         self._last_static_render_key = None
         self._wake_event.set()
 
-    # ---- Catalog ----
 
     def _filtered_items(
         self,
@@ -273,7 +271,6 @@ class LiveMirrorService:
         path = Path(item.image_path)
         return path if path.is_file() else None
 
-    # ---- Static sources ----
 
     def _get_static_frame(self, source_mode: str) -> np.ndarray:
         with self._static_lock:
@@ -288,7 +285,6 @@ class LiveMirrorService:
                 self._adult_bgr = self._adult_provider()
             return self._adult_bgr
 
-    # ---- Camera ----
 
     @property
     def camera_open(self) -> bool:
@@ -336,7 +332,6 @@ class LiveMirrorService:
         if engine is not None:
             engine.reset_session()
 
-    # ---- Session control ----
 
     def start_mirror(self, source_mode: str = "webcam") -> dict[str, Any]:
         """Start the mirror in webcam, adult_photo, kids_photo, or uploaded mode."""
@@ -350,7 +345,7 @@ class LiveMirrorService:
             if ok:
                 self.sessions.update(mirror_running=True, source_mode="webcam", camera_available=True, camera_error=None)
             else:
-                # Stay responsive: fall back to the studio photo and explain why.
+                # stay responsive: fall back to the studio photo and explain why
                 self.sessions.update(
                     mirror_running=True, source_mode="adult_photo", camera_available=False, camera_error=err
                 )
@@ -550,7 +545,6 @@ class LiveMirrorService:
         gids = [x for x in (st.top_id, st.bottom_id) if x]
         return self.display.save_snapshot(bgr, garment_ids=gids, view_mode=st.view_mode)
 
-    # ---- Voice ----
 
     def execute_voice_command(self, transcript: str) -> dict[str, Any]:
         """Parse and execute a spoken English or Arabic command on the live session."""
@@ -601,7 +595,6 @@ class LiveMirrorService:
         voice_action["message"] = message
         return {"voice_action": voice_action, "state": state, "snapshot": snapshot_info, "success": success}
 
-    # ---- Frame production & MJPEG streaming ----
 
     def _publish_frame(self, bgr: np.ndarray) -> None:
         ok, buf = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), int(self.config.jpeg_quality)])
@@ -673,7 +666,6 @@ class LiveMirrorService:
             else:
                 await asyncio.sleep(poll_s)
 
-    # ---- Background worker ----
 
     def _fallback_to_photo(self, err: str | None) -> None:
         self._release_camera()
@@ -766,8 +758,8 @@ class LiveMirrorService:
             self._wake_event.wait(timeout=0.25)
             self._wake_event.clear()
             return
-        # Mark as handled BEFORE rendering: a failing render is not retried in a tight loop,
-        # only when the user changes something.
+        # mark as handled BEFORE rendering: a failing render is not retried in a tight loop,
+        # only when the user changes something
         self._last_static_render_key = render_key
         try:
             out = self._render(self._get_static_frame(st.source_mode), st, live=False)
@@ -780,7 +772,6 @@ class LiveMirrorService:
         except Exception as exc:  # noqa: BLE001
             self.sessions.update(camera_error=f"{_STATIC_ERROR_PREFIX}: {exc}")
 
-    # ---- Shutdown ----
 
     def close(self) -> None:
         """Stop the worker, release the webcam and free the engine (idempotent)."""

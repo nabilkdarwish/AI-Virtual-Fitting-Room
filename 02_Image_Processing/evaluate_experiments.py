@@ -148,7 +148,7 @@ def evaluate_segmentation(samples: list[tuple[str, np.ndarray, np.ndarray | None
     summary: dict[str, dict[str, float]] = {}
 
     try:
-        # Warm up neural models once so per-frame timing reflects steady-state video inference
+        # warm up neural models once so per-frame timing reflects steady-state video inference
         warmup_img = samples[0][1]
         for _, method_key, _ in methods:
             segmenter.segment(warmup_img, method=method_key)
@@ -195,7 +195,7 @@ def save_visual_outputs(
     pipeline = ImageProcessingPipeline(config=DEFAULT_CONFIG)
 
     try:
-        # Showcase studio one-piece/two-piece and real-world samples if present
+        # showcase studio one-piece/two-piece and real-world samples if present
         by_name = {s[0]: s for s in samples}
         preferred = [
             "female_sample_1",
@@ -252,7 +252,7 @@ def save_visual_outputs(
         plt.savefig(EXPERIMENTS_DIR / "comparison_grid.png", dpi=180)
         plt.close(fig)
 
-        # Multi-mask activation showcase (Original | Upper | Lower | Full Outfit)
+        # multi-mask activation showcase (Original | Upper | Lower | Full Outfit)
         fig_m, axes_m = plt.subplots(n_rows, 4, figsize=(13, 3.3 * n_rows))
         if n_rows == 1:
             axes_m = np.expand_dims(axes_m, axis=0)
@@ -281,7 +281,7 @@ def save_visual_outputs(
         plt.savefig(EXPERIMENTS_DIR / "multimask_showcase.png", dpi=180)
         plt.close(fig_m)
 
-        # Charts: Preprocessing quality + Warm inference speed
+        # charts: Preprocessing quality + Warm inference speed
         fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.5, 4.5))
 
         prep_labels = list(prep_summary.keys())

@@ -1,27 +1,16 @@
-# 💻 متطلبات الهاردوير وإعدادات التشغيل (Hardware & Setup)
+# Hardware & Operating Setup
 
-> **تحديث الخطة:** تم تبسيط متطلبات الهاردوير بالكامل ليعمل المشروع كـ **Standalone Application** يعتمد 100% على مكونات اللابتوب المدمجة فقط دون الحاجة لشراء أو توصيل أي أجهزة خارجية (مثل البروجيكتور أو كاميرات خارجية أو إضاءات معقدة).
+The system runs as a **standalone laptop application** relying solely on built-in hardware, eliminating external projectors, external camera rigs, and DMX lighting controls for reliable portability and live defense presentation.
 
----
+## Hardware Requirements
 
-## 🖥️ المكونات المطلوبة لتشغيل المشروع:
-
-| المكون | المواصفات المقترحة | الدور في المشروع |
+| Component | Recommended Specification | System Role |
 | :--- | :--- | :--- |
-| **جهاز لابتوب (Laptop)** | معالج Intel i5/i7 أو AMD Ryzen 5/7 + كارت شاشة Nvidia (مفضل لتسريع الذكاء الاصطناعي) | تشغيل الـ Pipeline بالكامل وتطبيق الواجهة. |
-| **كاميرا اللابتوب (Built-in Webcam)** | دقة 720p أو 1080p بمعدل 30 إطار/ثانية (Device Index: 0) | التقاط حركة وجسم المستخدم في الوقت الفعلي. |
-| **شاشة اللابتوب (Laptop Display)** | دقة 1080p (Full HD) أو أعلى | عرض المرآة الافتراضية الذكية وكتالوج الملابس في نفس الواجهة. |
-| **المايكروفون المدمج (Microphone)** | مايكروفون اللابتوب الداخلي | استقبال الأوامر الصوتية لاختيار وتبديل الملابس بدون لمس الجهاز. |
+| **Laptop** | Intel Core i5/i7 or AMD Ryzen 5/7 + NVIDIA GPU (CUDA optional, recommended for FP16 acceleration) | Executes the 5-stage computer vision, segmentation, AI refinement, warping, and web server pipeline. |
+| **Built-in Webcam** | 720p or 1080p @ 30 FPS (`Device Index: 0`) | Captures live user pose and silhouette frames. |
+| **Laptop Display** | 1080p (Full HD) or higher | Displays the interactive fitting room UI, catalog, and Fullscreen Mirror view. |
+| **Built-in Microphone** | Integrated laptop mic | Captures bilingual English/Arabic voice commands for hands-free navigation. |
 
----
-
-## 🚫 ما تم إلغاؤه لتسهيل المناقشة والتشغيل:
-1. ❌ **البروجيكتور (Projector):** تم إلغاؤه لتفادي مشاكل كابلات الـ HDMI، الإضاءة الخافتة في قاعة المناقشة، وضبط أبعاد الإسقاط. العرض يتم بالكامل على شاشة اللابتوب بجودة نقية ومباشرة.
-2. ❌ **الكاميرا الخارجية والحامل (External Camera Rig):** تم الاكتفاء بكاميرا اللابتوب الداخلية (`cv2.VideoCapture(0)`).
-3. ❌ **وحدات الإضاءة المخصصة:** تم ضبط خوارزميات معالجة الصور (Histogram Equalization & Bilateral Filtering) لتعمل تلقائياً مع إضاءة الغرفة العادية.
-
----
-
-## 💡 نصائح لأفضل أداء أثناء المناقشة:
-* الوقوف على بعد مناسب من شاشة اللابتوب (حوالي **1 إلى 1.5 متر**) لكي يظهر الجزء العلوي من الجسم بوضوح في الكاميرا.
-* وضع اللابتوب على طاولة مستوية بارتفاع الصدر/الوسط.
+## Presentation Setup Guidelines
+- Stand approximately **1.0 to 1.5 meters** from the laptop camera so the upper body (and full body when testing trousers or galabeyas/dresses) fits comfortably inside the frame.
+- Place the laptop on a level table around chest/waist height in evenly lit indoor room conditions.

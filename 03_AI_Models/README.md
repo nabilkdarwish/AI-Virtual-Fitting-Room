@@ -1,24 +1,17 @@
-# 🧠 03_AI_Models — (مسؤولية: محمد علاء)
+# 03_AI_Models
 
-أهلاً يا محمد يا علاء! هذا الجزء مسؤول عن **الجانب البحثي ونماذج الذكاء الاصطناعي (AI Research & VTON Models)**:
-دراسة ومقارنة موديلات القياس الافتراضي (Virtual Try-On) وفقاً لقيود كارت الشاشة والزمن الحقيقي، تحميل وتشغيل الموديل المختار بـ **FP16 على الـ GPU** مع حماية الذاكرة والتحويل التلقائي للـ **CPU**، وحساب المقاييس العلمية (`PSNR`, `SSIM`, `Perceptual Distance`, `Preserve PSNR`, `Latency`, `VRAM`)، وتسليم المخرج النهائي لـ **نبيل (`04_Virtual_TryOn`)**.
+Neural refinement architecture (`TryOnRefinerUNet`), model comparative benchmarking, CUDA FP16 inference with automatic CPU fallback, and CIE LAB color/shading fusion for real-time virtual try-on.
 
----
+## Module Structure
+1. `model_config.py`: Device configuration (`auto` / `cuda` / `cpu`), FP16 precision flags, VRAM guard thresholds, and checkpoint path (`Models/checkpoints/tryon_refiner_best.pt`).
+2. `model_research.py`: Comparative architectural benchmark covering `IDM-VTON`, `CatVTON`, `VITON-HD`, `SD-1.5 Inpainting`, and `TryOnRefinerUNet` under local GPU constraints.
+3. `model_interface.py`: Unified interface (`BaseVTONModel`, `TryOnInferenceRequest`, `TryOnInferenceResult`) decoupling model implementation from `04_Virtual_TryOn`.
+4. `model_loader.py`: `TryOnRefinerUNet` definition (Residual GroupNorm + Squeeze-and-Excitation composition U-Net, 1.69M parameters) and checkpoint weight loading.
+5. `model_manager.py`: Real-time GPU VRAM telemetry (`get_vram_snapshot`) and safe `fallback_to_cpu` recovery on out-of-memory errors.
+6. `model_inference.py`: `TryOnRefinerVTONModel` & `run_vton_inference` executing FP16 forward pass, room lighting adaptation in CIE LAB space, fold shading transfer, scoped preservation masking, leftover old-garment cleanup, and collar/hem shadow compositing.
+7. `model_evaluation.py`: Evaluation harness measuring latency, VRAM, `PSNR`, `SSIM`, and preservation-zone fidelity, exporting charts inside `experiments/`.
 
-## 📂 هيكل الملفات المنفذة (7 ملفات رئيسية + حزمة الربط والاختبارات):
-
-1. `model_config.py`: إعدادات الجهاز (`auto` / `cuda` / `cpu`)، دقة `FP16`، عتبة حماية الـ VRAM، ومسار أوزان الموديل (`Models/checkpoints/tryon_refiner_best.pt`).
-2. `model_research.py`: مقارنة بحثية ومعمارية بين (`IDM-VTON`, `CatVTON`, `VITON-HD`, `SD-1.5 Inpainting`, و`TryOnRefinerUNet`) وفحص التوافق الفعلي مع كارت الشاشة المحلي وتوليد تقارير `JSON/Markdown`.
-3. `model_interface.py`: العقد البرمجي الموحّد (`BaseVTONModel`, `TryOnInferenceRequest`, `TryOnInferenceResult`) الذي يسمح بتبديل أي موديل VTON دون تعديل سطر واحد في `04_Virtual_TryOn` أو `05_Frontend_Backend`.
-4. `model_loader.py`: معمارية `TryOnRefinerUNet` (Residual GroupNorm + SE-Attention Composition U-Net، 1.69M معلمة، 6.51 MB) وتحميل الأوزان المدربة بدقة (`strict=True`) على الـ GPU أو CPU.
-5. `model_manager.py`: مراقبة استهلاك الـ GPU VRAM لحظياً (`get_vram_snapshot`) والتحويل التلقائي للـ CPU (`fallback_to_cpu`) في حالة نقص الذاكرة أو حدوث `CUDA OOM`.
-6. `model_inference.py`: محرك الاستدلال (`TryOnRefinerVTONModel` و`run_vton_inference`) بتسريع `FP16 Autocast` مع دمج يحافظ على ألوان وتفاصيل القطعة في فضاء `CIE LAB` وحماية كاملة للوجه والشعر واليدين والخلفية (`preserve_mask`).
-7. `model_evaluation.py`: سكريبت التقييم العلمي لحساب مقاييس `PSNR`, `SSIM`, `Perceptual Distance`, `Preserve-Zone PSNR`, `Illumination ΔL` ومقارنة زمن `GPU FP16` مقابل `CPU` وتوليد صور العرض والمخططات داخل `experiments/`.
-8. `__init__.py` & `tests/test_ai_models.py`: التصدير الموحّد واختبارات الوحدة والتكامل الكامل مع `01_Computer_Vision` و`02_Image_Processing` و`04_Virtual_TryOn`.
-
----
-
-## 🔗 واجهة الربط المباشر مع نبيل (`04_Virtual_TryOn`)
+## Integration Interface
 
 ```python
 import importlib
@@ -26,34 +19,23 @@ import importlib
 tryon = importlib.import_module("04_Virtual_TryOn")
 ai_models = importlib.import_module("03_AI_Models")
 
-# 1. استلام حزمة المدخلات الموحدة من 01 + 02 + 04
 ai_inputs = tryon.prepare_inputs_for_ai_models(
     garment="HDM001",
     frame_or_cv_result=cv_result,
     warp_mode="tps",
 )
 
-# 2. تشغيل موديل الـ AI (GPU FP16 تلقائياً مع Fallback للـ CPU)
 ai_result = ai_models.run_vton_inference(ai_inputs)
-
-# المخرج الجاهز لـ نبيل (04_Virtual_TryOn):
-# - ai_result.tryon_image        -> (512, 512, 3) uint8 RGB الصورة بعد التلبيس والتظليل الواقعي
-# - ai_result.rendered_layer_rgb -> طبقة التوليد العصبية للثنيات والإضاءة
-# - ai_result.composition_mask   -> قناع الدمج المتعلَّم (float32 [0..1])
-# - ai_result.effective_alpha    -> قناع التطبيق النهائي المحمي بـ preserve_mask
+# Outputs:
+# - ai_result.tryon_image (512, 512, 3) uint8 RGB
+# - ai_result.rendered_layer_rgb, ai_result.composition_mask, ai_result.effective_alpha
 # - ai_result.device_used, ai_result.precision_used, ai_result.latency_ms, ai_result.peak_vram_mb
 ```
 
----
-
-## 🚀 التشغيل والاختبار محلياً
-
+## Tests & Evaluation
 ```bash
-# 1. تشغيل اختبارات الوحدة والتكامل (مع 01 + 02 + 04)
 pytest 03_AI_Models/tests -v
-
-# 2. تشغيل التقييم العلمي الكامل وتوليد صور المقارنة والمخططات داخل experiments/
 python 03_AI_Models/model_evaluation.py
 ```
 
-مقاييس `PSNR/SSIM` المحسوبة مقابل صورة الشخص الأصلية تقيس الحفاظ على الصورة أو مناطقها، ولا تثبت وحدها جودة قطعة الملابس الجديدة. لتقييم جودة الـtry-on استخدموا صورًا مرجعية للنتيجة المطلوبة أو اعرضوا المقاييس كـproxy مع توضيح ذلك.
+Note: `PSNR` and `SSIM` computed against the unmodified input image measure preservation fidelity rather than standalone garment realism; qualitative visual inspection alongside preservation-zone PSNR provides the primary verification signal.

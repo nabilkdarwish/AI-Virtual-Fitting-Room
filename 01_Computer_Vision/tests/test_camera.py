@@ -97,7 +97,7 @@ class TestCameraManagerAndFrameOrientation(unittest.TestCase):
         self.assertEqual(flipped[:, 3:].tolist(), bgr[:, :3][:, ::-1].tolist())
 
         rgb = bgr_to_rgb(flipped)
-        # Pixel in left half should now have [R, G, B] = [60, 50, 40]
+        # pixel in left half should now have [R, G, B] = [60, 50, 40]
         self.assertEqual(rgb[0, 0].tolist(), [60, 50, 40])
         self.assertEqual(rgb[0, 5].tolist(), [30, 20, 10])
 

@@ -97,7 +97,7 @@ def _decorate_frame(
 ) -> np.ndarray:
     """Wrap the native-HD virtual mirror frame with a clean telemetry header & hotkey bar."""
     body = out.output_bgr
-    # Keep display comfortable on standard laptop screens (height ~560px max)
+    # keep display comfortable on standard laptop screens (height ~560px max)
     bh, bw = body.shape[:2]
     target_h = 540
     if bh != target_h:

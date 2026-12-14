@@ -80,7 +80,7 @@ class TryOnCompositor:
         t0 = time.perf_counter()
         src_h, src_w = original_rgb.shape[:2]
 
-        # 1. Un-pad rendered RGB & effective alpha back to native camera resolution (ZERO black bars!)
+        # un-pad rendered RGB & effective alpha back to native camera resolution (ZERO black bars.)
         full_rendered_rgb = unpad_from_square_canvas(
             rendered_layer.rendered_rgb,
             transform_info=transform_info,
@@ -100,7 +100,7 @@ class TryOnCompositor:
             1.0,
         ).astype(np.float32)
 
-        # Restrict feathering, temporal polish & alpha compositing strictly to the garment ROI (<3 ms!)
+        # restrict feathering, temporal polish & alpha compositing strictly to the garment ROI (<3 ms.)
         row_any = np.any(full_alpha > 0.01, axis=1)
         col_any = np.any(full_alpha > 0.01, axis=0)
         if not np.any(row_any) or not np.any(col_any):
@@ -126,7 +126,7 @@ class TryOnCompositor:
             roi_alpha = np.minimum(soft_a, roi_alpha).astype(np.float32)
             full_alpha[y0:y1, x0:x1] = roi_alpha
 
-        # 3. Optional subtle garment-only temporal polish inside ROI (never smears face/room!)
+        # optional subtle garment-only temporal polish inside ROI (never smears face/room.)
         cloth_roi = full_rendered_rgb[y0:y1, x0:x1].astype(np.float32)
         t_alpha = float(np.clip(self.config.compositor_temporal_alpha, 0.2, 1.0))
         if (
@@ -151,7 +151,7 @@ class TryOnCompositor:
                 self._prev_rgb_f[y0:y1, x0:x1] = cloth_roi
             self._prev_alpha = full_alpha
 
-        # 4. Seamless alpha composition strictly inside ROI onto 100%-native crisp original pixels
+        # seamless alpha composition strictly inside ROI onto 100%-native crisp original pixels
         out_rgb = original_rgb.copy()
         a3 = roi_alpha[:, :, None]
         orig_roi = original_rgb[y0:y1, x0:x1].astype(np.float32)
@@ -204,5 +204,5 @@ class TryOnCompositor:
             cv2.putText(right, "Virtual Fitting Room", (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.62, (120, 245, 195), 2, cv2.LINE_AA)
             return cv2.hconcat([left, right])
 
-        # Default: full clean virtual mirror
+        # default: full clean virtual mirror
         return tryon_bgr

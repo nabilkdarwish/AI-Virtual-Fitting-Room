@@ -1,4 +1,4 @@
-/* Editorial Luxury Retail Smart Mirror Theme — Clean, Calm, Authentic */
+/* Editorial Luxury Retail Smart Mirror Theme - Clean, Calm, Authentic */
 
 :root {
   --bg: #f6f4f0;
@@ -50,7 +50,7 @@ body {
   flex-direction: column;
 }
 
-/* ---- Topbar ---- */
+/* Topbar */
 .topbar {
   height: 58px;
   padding: 0 24px;
@@ -128,7 +128,7 @@ body {
   box-shadow: 0 0 0 3px rgba(31, 122, 88, 0.18);
 }
 
-/* ---- Buttons ---- */
+/* Buttons */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -208,7 +208,7 @@ body {
   backdrop-filter: blur(8px);
 }
 
-/* ---- Segmented Controls ---- */
+/* Segmented Controls */
 .segmented {
   display: inline-flex;
   padding: 2px;
@@ -237,7 +237,7 @@ body {
   box-shadow: var(--shadow-sm);
 }
 
-/* ---- Toast ---- */
+/* Toast */
 .toast {
   position: fixed;
   top: 70px;
@@ -252,7 +252,7 @@ body {
   box-shadow: var(--shadow-md);
 }
 
-/* ---- Studio 2-Column Grid ---- */
+/* Studio 2-Column Grid */
 .studio-grid {
   flex: 1;
   display: grid;
@@ -264,7 +264,7 @@ body {
   margin: 0 auto;
 }
 
-/* ---- Mirror Column ---- */
+/* Mirror Column */
 .mirror-column {
   display: flex;
   flex-direction: column;
@@ -404,7 +404,7 @@ body {
   cursor: pointer;
 }
 
-/* ---- Active Outfit Bar ---- */
+/* Active Outfit Bar */
 .outfit-bar {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -476,7 +476,7 @@ body {
   gap: 4px;
 }
 
-/* ---- Telemetry Strip ---- */
+/* Telemetry Strip */
 .telemetry-panel {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -508,7 +508,7 @@ body {
   color: var(--ink);
 }
 
-/* ---- Lookbook Strip ---- */
+/* Lookbook Strip */
 .lookbook-wrap {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -557,7 +557,7 @@ body {
   transform: scale(1.04);
 }
 
-/* ---- Catalog Column ---- */
+/* Catalog Column */
 .catalog-column {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -692,7 +692,7 @@ body {
   accent-color: var(--accent);
 }
 
-/* ---- Garment Grid ---- */
+/* Garment Grid */
 .catalog-grid {
   flex: 1;
   overflow-y: auto;
@@ -808,7 +808,7 @@ body {
   color: var(--ink-muted);
 }
 
-/* ---- Fullscreen Mirror Mode ---- */
+/* Fullscreen Mirror Mode */
 .shell.fullscreen-mode .topbar,
 .shell.fullscreen-mode .catalog-column,
 .shell.fullscreen-mode .lookbook-wrap {

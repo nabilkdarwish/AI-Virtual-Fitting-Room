@@ -51,7 +51,7 @@ def _detect_trouser_leg_bifurcation(clothes_mask: np.ndarray, y_min: int, y_max:
             continue
         total_rows += 1
         span = row[xs.min() : xs.max() + 1]
-        # Background gap inside the horizontal span of the lower garment
+        # background gap inside the horizontal span of the lower garment
         bg_gaps = np.where(~span)[0]
         if len(bg_gaps) >= max(4, int(0.08 * len(span))):
             split_rows += 1
@@ -77,7 +77,7 @@ def _analyze_garment_structure(
     c_min, c_max = int(ys.min()), int(ys.max())
     cloth_h = max(1, c_max - c_min)
 
-    # Determine whether lower garments are visible (using weight-invariant vertical head ratio)
+    # determine whether lower garments are visible (using weight-invariant vertical head ratio)
     has_lower_pose = bool(
         keypoints_dict
         and any(k in keypoints_dict for k in ("left_knee", "right_knee", "left_ankle", "right_ankle"))
@@ -97,8 +97,8 @@ def _analyze_garment_structure(
     has_hip_pose = bool(
         keypoints_dict and ("left_hip" in keypoints_dict or "right_hip" in keypoints_dict)
     )
-    # On half-body laptop shots where hips AND upper thighs/pants are visible below waist_hint_y,
-    # treat as two-region so upper_clothing_mask terminates cleanly at the true shirt hem (belt line).
+    # on half-body laptop shots where hips AND upper thighs/pants are visible below waist_hint_y,
+    # treat as two-region so upper_clothing_mask terminates cleanly at the true shirt hem
     min_lower_reach = max(8, int(0.035 * clothes_mask.shape[0]))
     half_body_with_pants = has_hip_pose and has_lower_pixels and (c_max >= waist_hint_y + min_lower_reach)
     lower_visible = has_lower_pose or half_body_with_pants or (
@@ -111,12 +111,12 @@ def _analyze_garment_structure(
     if not lower_visible:
         return "upper_only", None
 
-    # Allow explicit override from catalog / UI when requested
+    # allow explicit override from catalog / UI when requested
     mode = config.garment_mode.lower()
     if mode == "one_piece":
         return "one_piece", None
 
-    # Compute LAB color transition & horizontal edge seam strength along the waist search band
+    # compute LAB color transition & horizontal edge seam strength along the waist search band
     lab = cv2.cvtColor(rgb_image, cv2.COLOR_RGB2LAB).astype(np.float32)
     gray = cv2.cvtColor(rgb_image, cv2.COLOR_RGB2GRAY).astype(np.float32)
     gy = np.abs(cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3))
@@ -137,7 +137,7 @@ def _analyze_garment_structure(
     search_y0 = c_min + int(0.28 * cloth_h)
     search_y1 = c_min + int(0.68 * cloth_h)
     if has_hip_pose:
-        # Anchor waist split around Youssef's real hip landmarks while allowing untucked/longer
+        # anchor waist split around Youssef's real hip landmarks while allowing untucked/longer
         # shirt hems below hip_y on half-body webcam framing so trousers never climb onto shirts.
         search_y0 = max(c_min + int(0.32 * cloth_h), waist_hint_y - int(0.05 * cloth_h))
         search_y1 = min(c_max - 4, waist_hint_y + int(0.30 * cloth_h))
@@ -148,7 +148,7 @@ def _analyze_garment_structure(
     best_y = int(np.clip(waist_hint_y, search_y0, max(search_y0 + 1, search_y1)))
     best_score = -1.0
 
-    # O(H) prefix-sum vectorization (~0.5 ms vs ~128 ms for per-row boolean median loops)
+    # o(H) prefix-sum vectorization (~0.5 ms vs ~128 ms for per-row boolean median loops)
     h_img = clothes_mask.shape[0]
     mask_f = (clothes_mask > 0).astype(np.float32)
     row_cnt = mask_f.sum(axis=1)
@@ -174,7 +174,7 @@ def _analyze_garment_structure(
         e_cnt = float(cs_cnt[e1] - cs_cnt[e0])
         row_edge = float((cs_gy[e1] - cs_gy[e0]) / e_cnt) if e_cnt > 0.0 else 0.0
 
-        # Slight anatomical preference toward pose hip hem so hoodie pockets don't hijack the waist split
+        # slight anatomical preference toward pose hip hem so hoodie pockets don't hijack the waist split
         pose_bonus = (
             6.0 * float(np.exp(-0.5 * ((y - waist_hint_y) / max(12.0, 0.08 * cloth_h)) ** 2))
             if has_hip_pose
@@ -221,7 +221,7 @@ def _refine_two_piece_boundary(
 
     lab = cv2.cvtColor(rgb_image, cv2.COLOR_RGB2LAB).astype(np.float32)
 
-    # 1. Sample pure lower-garment core (knees-to-ankles zone, below coat/jacket hems)
+    # sample pure lower-garment core (knees-to-ankles zone, below coat/jacket hems)
     lower_core_mask = np.zeros_like(lower_mask, dtype=bool)
     lower_core_mask[waist_split_y + int(0.48 * lower_h) :, :] = True
     lower_core_pix = lab[(lower_mask > 0) & lower_core_mask]
@@ -229,7 +229,7 @@ def _refine_two_piece_boundary(
         lower_core_pix = lab[lower_mask > 0]
     lower_median = np.median(lower_core_pix, axis=0)
 
-    # 2. Extract distinct upper garment color clusters just above the waist (coat vs inner shirt)
+    # extract distinct upper garment color clusters just above the waist (coat vs inner shirt)
     band_y0 = max(0, waist_split_y - 95)
     upper_band = np.zeros_like(upper_mask, dtype=bool)
     upper_band[band_y0:waist_split_y, :] = upper_mask[band_y0:waist_split_y, :] > 0
@@ -257,15 +257,15 @@ def _refine_two_piece_boundary(
     else:
         centers = np.median(upper_sample, axis=0, keepdims=True)
 
-    # Keep only upper clusters that are clearly distinct from the lower garment
+    # keep only upper clusters that are clearly distinct from the lower garment
     coat_centers = [
         c for c in centers if float(np.linalg.norm(c - lower_median)) >= 22.0
     ]
     if not coat_centers:
         return upper_mask, lower_mask
 
-    # 3. Identify lower-zone pixels matching a coat cluster much better than the lower garment
-    # Weight L slightly lower (0.65) so shaded/lit folds of the same coat stay matched by chroma
+    # identify lower-zone pixels matching a coat cluster much better than the lower garment
+    # weight L slightly lower (0.65) so shaded/lit folds of the same coat stay matched by chroma
     lower_bool = lower_mask > 0
     lab_w = lab * np.array([0.65, 1.0, 1.0], dtype=np.float32)
     lower_med_w = lower_median * np.array([0.65, 1.0, 1.0], dtype=np.float32)
@@ -280,14 +280,14 @@ def _refine_two_piece_boundary(
     coat_candidates = (
         lower_bool & (d_coat < 36.0) & ((d_coat + 12.0) < d_lower)
     ).astype(np.uint8) * 255
-    # Restrict coat flaps above ankle/hem end (~88% of lower span)
+    # restrict coat flaps above ankle/hem end (~88% of lower span)
     ankle_cut = waist_split_y + int(0.88 * lower_h)
     coat_candidates[ankle_cut:, :] = 0
 
     if np.count_nonzero(coat_candidates) < 150:
         return upper_mask, lower_mask
 
-    # 4. Verify spatial continuity from above waist_split_y (allowing hand-in-pocket vertical gaps)
+    # verify spatial continuity from above waist_split_y (allowing hand-in-pocket vertical gaps)
     seed_band = np.zeros_like(upper_mask)
     seed_y0 = max(0, waist_split_y - 24)
     upper_seed_bool = (upper_mask > 0) & (d_coat < 36.0) & ((d_coat + 10.0) < d_lower)
@@ -312,7 +312,7 @@ def _refine_two_piece_boundary(
         if lbl in seed_labels:
             flap_mask[comp_cand] = 255
             continue
-        # Handle coat tails separated from upper coat by a hand/wrist in a pocket
+        # handle coat tails separated from upper coat by a hand/wrist in a pocket
         c_ys, c_xs = np.where(comp_cand)
         if int(c_ys.min()) <= waist_split_y + int(0.28 * lower_h):
             x0 = max(0, int(c_xs.min()) - 12)
@@ -321,7 +321,7 @@ def _refine_two_piece_boundary(
                 flap_mask[comp_cand] = 255
 
     if np.any(flap_mask):
-        # Absorb directly connected shaded coat folds/linings that clearly differ from lower garment
+        # absorb directly connected shaded coat folds/linings that clearly differ from lower garment
         non_lower_near_flap = lower_bool & (d_lower >= 34.0)
         non_lower_near_flap[ankle_cut:, :] = False
         near_zone = cv2.dilate(
@@ -329,7 +329,7 @@ def _refine_two_piece_boundary(
         )
         extra_fold = np.where(non_lower_near_flap & (near_zone > 0), 255, 0).astype(np.uint8)
         flap_mask = cv2.bitwise_or(flap_mask, extra_fold)
-        # Fill small bright/fold holes inside coat flaps without leaving lower_mask bounds
+        # fill small bright/fold holes inside coat flaps without leaving lower_mask bounds
         flap_mask = cv2.bitwise_and(
             _fill_small_interior_holes(flap_mask, max_hole_area=600),
             lower_mask,
@@ -384,7 +384,7 @@ def detect_clothing_region(
             "body_profile": parts.get("body_profile", {}),
         }
 
-    # Build clean full-garment mask strictly excluding skin, face, hair, and shoes/accessories
+    # build clean full-garment mask strictly excluding skin, face, hair, and shoes/accessories
     if np.any(semantic_clothes):
         all_clothes = _fill_small_interior_holes(
             semantic_clothes, max_hole_area=config.max_interior_other_hole_px
@@ -392,7 +392,7 @@ def detect_clothing_region(
         close_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
         all_clothes = cv2.morphologyEx(all_clothes, cv2.MORPH_CLOSE, close_k)
     else:
-        # Non-multiclass fallback (binary/GrabCut mode)
+        # non-multiclass fallback (binary/GrabCut mode)
         upper_zone = cv2.bitwise_or(torso_mask, parts["arms_mask"])
         core_pixels = torso_mask > 0
         if np.count_nonzero(core_pixels) >= 50:
@@ -406,7 +406,7 @@ def detect_clothing_region(
             )
         else:
             upper_clothes = upper_zone
-        # Include lower garment region while excluding shoes at very bottom ~8% and skin
+        # include lower garment region while excluding shoes at very bottom ~8% and skin
         h = person_bin.shape[0]
         lower_clothes = lower_region.copy()
         ys_p = np.where(person_bin > 0)[0]
@@ -431,12 +431,12 @@ def detect_clothing_region(
     )
 
     if structure == "one_piece":
-        # One-piece garment: apply mask to the entire garment
+        # one-piece garment: apply mask to the entire garment
         upper_mask = all_clothes.copy()
         lower_mask = all_clothes.copy()
         full_mask = all_clothes.copy()
     elif structure == "two_piece" and waist_split_y is not None:
-        # Two-piece outfit: separate upper and lower cleanly while keeping coat/jacket flaps in upper
+        # two-piece outfit: separate upper and lower cleanly while keeping coat/jacket flaps in upper
         upper_mask, lower_mask = _refine_two_piece_boundary(
             rgb_image=rgb_image,
             all_clothes=all_clothes,
@@ -452,7 +452,7 @@ def detect_clothing_region(
         lower_mask = empty.copy()
         full_mask = empty.copy()
 
-    # Select which mask is currently activated
+    # select which mask is currently activated
     req_target = target_part.lower()
     if structure == "one_piece":
         active_mask = full_mask
@@ -465,8 +465,8 @@ def detect_clothing_region(
             active_mask = upper_mask
             active_target = "upper"
     elif structure == "two_piece":
-        # A selected dress/jumpsuit must replace both pieces of the outfit currently worn.
-        # For top or bottom garments, keep the original slot-specific behavior.
+        # a selected dress/jumpsuit must replace both pieces of the outfit currently worn.
+        # for top or bottom garments, keep the original slot-specific behavior.
         if req_target == "catalog_full":
             full_mask = all_clothes.copy()
             active_mask = full_mask
@@ -503,5 +503,5 @@ def detect_clothing_region(
     }
 
 
-# Backward-compatible alias
+# backward-compatible alias
 segment_clothing = detect_clothing_region

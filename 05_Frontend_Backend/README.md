@@ -1,72 +1,33 @@
-# 💻 05_Frontend_Backend — (مسؤولية: نور)
+# 05_Frontend_Backend
 
-أهلاً يا نور! في هذا الجزء أنتِ مسؤولة عن **واجهة المستخدم، المساعد الصوتي، وتجربة العرض على اللابتوب**:
-تحويل كل أكواد معالجة الصور وموديلات الذكاء الاصطناعي إلى تطبيق تفاعلي جذاب يفتح على شاشة اللابتوب، يعرض الكاميرا كمرآة ذكية وبجانبها كتالوج الملابس، مع دعم التحكم الصوتي من مايكروفون اللابتوب.
+FastAPI backend, MJPEG real-time mirror streaming, WebSocket telemetry, English/Arabic voice controller, session manager, and web frontend for the AI Virtual Fitting Room.
 
-> **تحديث الخطة:** تم إلغاء البروجيكتور وأي شاشات خارجية؛ التطبيق أصبح يعمل مباشرة على **شاشة اللابتوب** إما كواجهة متكاملة أو بوضع ملء الشاشة (Fullscreen Mirror Mode).
+## Architecture
+- **Backend:** `FastAPI`, `Uvicorn`, `WebSockets`, `Pydantic`, and `OpenCV` streaming processed frames from `04_Virtual_TryOn.VirtualTryOnEngine`.
+- **Frontend:** Vanilla HTML/CSS/JS studio interface (`frontend/index.html`, `frontend/src/app.js`, `frontend/src/services/api.js`, `frontend/src/services/voice.js`) with live mirror stream, static studio photo selection, custom photo upload, outfit stacking (`Top + Bottom` or `Dresses`), catalog filtering (category, type, color, search), display modes (`Mirror`, `Split`, `Side-by-Side`, Fullscreen), and voice control.
+- **Voice Control:** Supports both English and Egyptian Arabic voice commands (`next`, `pants`, `boys`, `split`, `snapshot`, `بنطلون`, `مقارنة`, `صور`).
 
----
+## File Layout
 
-## 🎯 وظيفتك باختصار
-1. تطوير واجهة التطبيق التفاعلية في `frontend/index.html` و`frontend/src/` لعرض الفيديو المباشر وكتالوج الملابس جنباً إلى جنب.
-2. تفعيل تصفح واختيار الملابس بسهولة (رجالي، حريمي، أولاد، بنات) مع استرجاع الميتاداتا من الكتالوج.
-3. تفعيل الأوامر الصوتية (Voice Control) عبر مايك اللابتوب (مثل: "Next", "Change Color", "Try Outfit").
-4. وضع التحكم في نمط العرض (Display Mode): نمط مقسم (كاميرا بجانب الكتالوج) أو نمط مرآة كاملة (Full Mirror View).
-5. ربط واجهة العرض بمحرك التلبيس عند **نبيل** وباقي الفريق.
+### Frontend (`frontend/`)
+- `index.html`: Studio UI layout, catalog sidebar, active outfit controls, and viewport modes.
+- `src/app.js`: Frontend state management, catalog rendering, and WebSocket listener.
+- `src/services/api.js`: REST client wrapper for catalog, session, snapshot, and photo upload endpoints.
+- `src/services/voice.js`: Web Speech API hook forwarding transcripts to `/api/voice/command`.
+- `src/styles/app.css`: Responsive UI styling.
 
----
+### Backend (`backend/`)
+- `application_config.py`: Server host/port, camera defaults, catalog/sample directories, and lookbook snapshot path.
+- `session_manager.py`: Thread-safe active session state (`top_id`, `bottom_id`, view mode, input source, catalog filters).
+- `display_controller.py`: View mode switching and high-resolution lookbook snapshot saving.
+- `voice_controller.py`: Bilingual intent matching (English and Arabic) mapped to studio actions.
+- `websocket_manager.py`: Live broadcast manager for session updates and FPS/Latency/VRAM telemetry.
+- `stream_service.py`: Background webcam capture/inference loop and static-frame caching tied to `VirtualTryOnEngine`.
+- `api_routes.py` & `main.py`: FastAPI REST endpoints, `/api/stream` MJPEG feed, and `/ws` socket endpoint.
 
-## 📂 ملفاتك والمطلوب فيها:
+## Running & Tests
+Launch from root (`python main.py`) or module launcher (`python 05_Frontend_Backend/run_app.py`) to open `http://127.0.0.1:8000`.
 
-### 1. في مجلد الواجهة (`frontend/`):
-- `index.html` و`src/app.js`: واجهة الويب التي تعرض الكتالوج، المرآة، والنتيجة.
-- `src/services/api.js`: الاتصال بمسارات FastAPI.
-
-### 2. في مجلد الباك إند (`backend/`):
-- `main.py`: نقطة انطلاق خادم الـ API في حالة الرغبة في فصل الواجهة عن الباك إند.
-- `api_routes.py`: مسارات جلب الكتالوج وتفاصيل القطع.
-- `websocket_manager.py`: إدارة الاتصال المباشر لبث إحداثيات النقاط وحالات التغيير.
-- `session_manager.py`: إدارة جلسة المستخدم الحالية والقطعة المختارة.
-- `voice_controller.py`: التقاط الأوامر الصوتية من المايكروفون وترجمتها لأوامر تطبيقية.
-- `display_controller.py`: ضبط أبعاد نافذة العرض ونمط الـ Fullscreen على شاشة اللابتوب.
-- `application_config.py`: إعدادات التطبيق والمنافذ والمسارات.
-
----
-
-## 📥 المدخلات والمخرجات:
-- **المدخل لك:** الإطار النهائي الملبس من محرك **نبيل** (`04_Virtual_TryOn`).
-- **المخرج منك:**
-  - واجهة المستخدم التفاعلية المعروضة للمستخدم وللدكتور على شاشة اللابتوب.
-  - إرسال معرف القطعة المختارة (Selected Garment ID) لمحرك **نبيل** لتطبيق التلبيس.
-
----
-
-## 🛠️ أهم المكتبات والتقنيات المستخدمة:
-- **Backend:** `FastAPI`, `Uvicorn`, `WebSockets`, `Pydantic`, `OpenCV` (بث MJPEG مباشر بدون Base64، وإدارة جلسة وطقم كامل `Top + Bottom`).
-- **Frontend:** واجهة ويب نظيفة بتصميم متجر ملابس حديث (`index.html`, `src/styles/app.css`, `src/app.js`, `src/services/api.js`, `src/services/voice.js`) بدون تعقيد build خارجي.
-- **Voice Control:** دعم أوامر صوتية بالعربي والإنجليزي (مثل `Next`, `Pants`, `Boys`, `Split`, `Snapshot`, `بنطلون`, `مقارنة`, `صور`).
-
----
-
-## ✅ حالة التنفيذ والتشغيل المباشر (100% مكتمل ومربوط بالمشروع كله)
-
-- ✅ `backend/application_config.py`: إعدادات السيرفر والكاميرا والمسارات.
-- ✅ `backend/session_manager.py`: إدارة جلسة المستخدم والطقم النشط (`Top + Bottom`) وفلاتر الكتالوج.
-- ✅ `backend/display_controller.py`: أوضاع عرض شاشة اللابتوب وحفظ لقطات Lookbook.
-- ✅ `backend/voice_controller.py`: مترجم الأوامر الصوتية (إنجليزي + عربي).
-- ✅ `backend/websocket_manager.py`: بث فوري للحالة ومقاييس الأداء (`FPS / Latency / VRAM`).
-- ✅ `backend/stream_service.py`: خدمة بث الكاميرا والصور الثابتة ورفع الصور المربوطة مباشرة بـ `04_Virtual_TryOn.VirtualTryOnEngine`.
-- ✅ `backend/api_routes.py` & `backend/main.py`: واجهات REST + MJPEG Stream + WebSocket.
-- ✅ `frontend/`: واجهة **Atelier Virtual Fitting Studio** (كاميرا لايف، صور رجالي وأطفال، رفع صورة، مقارنة Split/Side-by-Side، ملء الشاشة، طقم كامل، وفلاتر الفئة والنوع واللون).
-- ✅ `run_app.py`: تشغيل بضغطة واحدة (**Run ▶️** في VS Code) — يشغّل السيرفر ويفتح المتصفح تلقائيًا على `http://127.0.0.1:8000`!
-
-### ▶️ طريقة التشغيل:
-افتح `05_Frontend_Backend/run_app.py` واضغط **Run ▶️** (أو شغّل):
-```bash
-python 05_Frontend_Backend/run_app.py
-```
-
-### 🧪 تشغيل الاختبارات:
 ```bash
 pytest 05_Frontend_Backend/backend/tests -v
 ```

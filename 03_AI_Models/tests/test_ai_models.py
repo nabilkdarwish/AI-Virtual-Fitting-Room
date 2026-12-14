@@ -86,7 +86,7 @@ def test_model_manager_vram_monitor_and_cpu_fallback() -> None:
     assert snap.total_mb >= 0.0
 
     handle = mgr.get_model("tryon_refiner", device="auto")
-    # Explicitly test graceful fallback_to_cpu transition
+    # explicitly test graceful fallback_to_cpu transition
     cpu_handle = mgr.fallback_to_cpu(handle, reason="Simulated OOM test")
     assert cpu_handle.device == "cpu"
     assert cpu_handle.use_fp16 is False
@@ -105,11 +105,11 @@ def test_vton_inference_preserves_face_background_and_applies_new_garment() -> N
         assert res.effective_alpha.shape == (512, 512)
         assert res.latency_ms > 0.0
 
-        # Face center & room corner must stay untouched
+        # face center & room corner must stay untouched
         np.testing.assert_array_equal(res.tryon_image[95, 256], req.person_image[95, 256])
         np.testing.assert_array_equal(res.tryon_image[10, 10], req.person_image[10, 10])
 
-        # Center of torso must shift from red (old shirt) toward blue (new garment)
+        # center of torso must shift from red (old shirt) toward blue (new garment)
         torso_px = res.tryon_image[250, 256]
         assert int(torso_px[2]) > int(torso_px[0]) + 30
 

@@ -78,7 +78,7 @@ def _apply_fabric_crispness(
     roi = image_rgb[y0:y1, x0:x1].astype(np.float32)
     blurred = cv2.GaussianBlur(roi, (0, 0), sigmaX=1.1)
     sharpened = np.clip(roi + amount * (roi - blurred), 0.0, 255.0)
-    # Only sharpen solidly covered interior cloth (avoid amplifying border anti-aliasing)
+    # only sharpen solidly covered interior cloth (avoid amplifying border anti-aliasing)
     core_w = np.clip((alpha_01[y0:y1, x0:x1] - 0.35) / 0.55, 0.0, 1.0)[:, :, None]
     out[y0:y1, x0:x1] = np.clip(roi * (1.0 - core_w) + sharpened * core_w, 0.0, 255.0).astype(np.uint8)
     return out

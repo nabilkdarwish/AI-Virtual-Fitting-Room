@@ -32,7 +32,7 @@ class WebSocketManager:
                 self._connections[ws] = asyncio.Lock()
                 full = False
         if full:
-            await ws.close(code=1013)  # Try again later
+            await ws.close(code=1013)  # try again later
             return False
         return True
 

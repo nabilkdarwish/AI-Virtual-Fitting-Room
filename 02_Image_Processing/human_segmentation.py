@@ -257,5 +257,5 @@ def isolate_person_from_background(
     return _DEFAULT_SEGMENTER.segment(rgb_image, method=method)
 
 
-# Backward-compatible alias
+# backward-compatible alias
 segment_human = isolate_person_from_background

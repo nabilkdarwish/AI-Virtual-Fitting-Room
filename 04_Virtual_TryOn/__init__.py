@@ -72,10 +72,10 @@ except ImportError:
     from tryon_engine import TryOnFrameOutput, VirtualTryOnEngine
 
 __all__ = [
-    # Config
+    # config
     "TryOnConfig",
     "DEFAULT_TRYON_CONFIG",
-    # Garment Loading & Catalog
+    # garment Loading & Catalog
     "GarmentItem",
     "GarmentPart",
     "LoadedGarment",
@@ -84,27 +84,27 @@ __all__ = [
     "extract_garment_parts",
     "is_garment_modest",
     "normalize_clothing_type",
-    # Alignment & Keypoints
+    # alignment & Keypoints
     "AlignmentGeometry",
     "ArticulatedPartGeometry",
     "GarmentAligner",
     "TemporalAlignmentSmoother",
     "normalize_body_keypoints",
-    # Geometric Warping
+    # geometric Warping
     "GarmentWarper",
     "WarpedGarmentResult",
-    # Standardized Handoff to 03_AI_Models (Mohamed Alaa)
+    # standardized Handoff to 03_AI_Models (Mohamed Alaa)
     "AIModelInputBundle",
     "GarmentPreparationPipeline",
     "align_and_warp_garment",
     "prepare_inputs_for_ai_models",
-    # Rendering & Full-HD Compositing
+    # rendering & Full-HD Compositing
     "GarmentRenderer",
     "RenderedTryOnLayer",
     "TryOnCompositor",
     "CompositedFrame",
     "unpad_from_square_canvas",
-    # Unified Real-Time Virtual Try-On Engine
+    # unified Real-Time Virtual Try-On Engine
     "VirtualTryOnEngine",
     "TryOnFrameOutput",
 ]

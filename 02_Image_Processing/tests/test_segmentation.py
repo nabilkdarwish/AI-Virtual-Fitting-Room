@@ -67,18 +67,18 @@ def _build_synthetic_person_scene(
     hair_r = max(20, int(round(42 * s)))
     thw = int(round(torso_half_w * s))
 
-    # Head + hair + neck
+    # head + hair + neck
     cv2.circle(image, (cx, sy(105)), hair_r, hair_rgb, -1)
     cv2.circle(image, (cx, sy(114)), head_r, skin_rgb, -1)
     cv2.rectangle(image, (sx(-16), sy(142)), (sx(16), sy(175)), skin_rgb, -1)
 
-    # Upper-body garment + sleeves
+    # upper-body garment + sleeves
     cv2.rectangle(image, (cx - thw, sy(172)), (cx + thw, sy(325)), shirt_rgb, -1)
     arm_x = thw + int(round(45 * s))
     cv2.line(image, (cx - thw, sy(190)), (cx - arm_x, sy(275)), shirt_rgb, max(12, int(24 * s)))
     cv2.line(image, (cx + thw, sy(190)), (cx + arm_x, sy(275)), shirt_rgb, max(12, int(24 * s)))
 
-    # Forearms + hands (left hand crossing over chest)
+    # forearms + hands (left hand crossing over chest)
     cv2.line(image, (cx - arm_x, sy(275)), (cx - arm_x - 5, sy(335)), skin_rgb, max(10, int(16 * s)))
     cv2.circle(image, (cx - arm_x - 5, sy(342)), max(8, int(15 * s)), skin_rgb, -1)
 
@@ -86,7 +86,7 @@ def _build_synthetic_person_scene(
     cv2.line(image, (cx + arm_x, sy(275)), (hand_chest_x + 5, sy(250)), skin_rgb, max(10, int(16 * s)))
     cv2.circle(image, (hand_chest_x, sy(248)), max(9, int(16 * s)), skin_rgb, -1)
 
-    # Lower body (either continuous dress or distinct pants)
+    # lower body (either continuous dress or distinct pants)
     if one_piece:
         cv2.rectangle(image, (cx - thw, sy(325)), (cx + thw, sy(455)), pants_rgb, -1)
     else:
@@ -171,7 +171,7 @@ def test_full_pipeline_preserves_face_and_hands_and_builds_multi_masks() -> None
         assert out_upper["garment_structure"] == "two_piece"
         assert out_upper["active_target"] == "upper"
         assert out_lower["active_target"] == "lower"
-        # Full/whole mask must NEVER be activated on a two-piece outfit
+        # full/whole mask must NEVER be activated on a two-piece outfit
         assert out_full["active_target"] == "upper"
         assert np.count_nonzero(out_upper["full_clothing_mask"]) == 0
         assert np.count_nonzero(out_upper["full_agnostic_mask"]) == 0
@@ -181,7 +181,7 @@ def test_full_pipeline_preserves_face_and_hands_and_builds_multi_masks() -> None
             cv2.bitwise_and(out_upper["upper_agnostic_mask"], out_upper["lower_agnostic_mask"])
         ) == 0
 
-        # Ensure face & overlapping left wrist remain strictly protected
+        # ensure face & overlapping left wrist remain strictly protected
         nose_x, nose_y = map(int, map(round, out_upper["keypoints_resized"]["nose"]))
         wrist_x, wrist_y = map(int, map(round, out_upper["keypoints_resized"]["left_wrist"]))
         assert out_upper["preserve_mask"][nose_y, nose_x] == 255
@@ -228,25 +228,25 @@ def test_real_one_piece_and_two_piece_samples_when_present() -> None:
 
     pipeline = ImageProcessingPipeline(config=DEFAULT_CONFIG)
     try:
-        # 1. One-piece female dress -> must cover ENTIRE dress (not chopped at hip!)
+        # one-piece female dress -> must cover ENTIRE dress (not chopped at hip.)
         dress_rgb = cv2.cvtColor(cv2.imread(str(one_piece_path)), cv2.COLOR_BGR2RGB)
         out_dress = pipeline.process_frame(dress_rgb, segmentation_method="mediapipe")
         assert out_dress["garment_structure"] == "one_piece"
         assert out_dress["active_target"] == "full"
         ys_dress = np.where(out_dress["agnostic_mask"] > 0)[0]
-        assert int(ys_dress.max()) > 395  # full skirt/hem down near shins, not cut at 300!
-        # Bare legs/sandals below dress & face above remain untouched
+        assert int(ys_dress.max()) > 395  # full skirt/hem down near shins, not cut at 300
+        # bare legs/sandals below dress & face above remain untouched
         assert np.count_nonzero(out_dress["preserve_mask"]) > 4000
         assert np.all(out_dress["agnostic_mask"][430:, :] == 0)
 
-        # 2. One-piece male tunic -> must cover ENTIRE tunic
+        # one-piece male tunic -> must cover ENTIRE tunic
         tunic_rgb = cv2.cvtColor(cv2.imread(str(male_one_piece_path)), cv2.COLOR_BGR2RGB)
         out_tunic = pipeline.process_frame(tunic_rgb, segmentation_method="mediapipe")
         assert out_tunic["garment_structure"] == "one_piece"
         assert out_tunic["active_target"] == "full"
         assert int(np.where(out_tunic["agnostic_mask"] > 0)[0].max()) > 400
 
-        # 3. Two-piece female (white shirt + navy skirt) -> separate upper & lower masks, NO full mask
+        # two-piece female (white shirt + navy skirt) -> separate upper & lower masks, NO full mask
         f2_rgb = cv2.cvtColor(cv2.imread(str(two_piece_path)), cv2.COLOR_BGR2RGB)
         out_f2_up = pipeline.process_frame(f2_rgb, segmentation_method="mediapipe", target_part="upper")
         out_f2_low = pipeline.process_frame(f2_rgb, segmentation_method="mediapipe", target_part="lower")
@@ -262,7 +262,7 @@ def test_real_one_piece_and_two_piece_samples_when_present() -> None:
             cv2.bitwise_and(out_f2_up["upper_agnostic_mask"], out_f2_low["lower_agnostic_mask"])
         ) == 0
 
-        # 4. Two-piece male (red shirt + jeans) -> separate upper & lower masks, NO full mask, shoes untouched
+        # two-piece male
         m1_rgb = cv2.cvtColor(cv2.imread(str(male_two_piece_path)), cv2.COLOR_BGR2RGB)
         out_m1 = pipeline.process_frame(m1_rgb, segmentation_method="mediapipe")
         assert out_m1["garment_structure"] == "two_piece"
@@ -322,38 +322,38 @@ def test_headwear_hijab_is_protected_and_shoulders_stay_below_head() -> None:
     person_mask = np.zeros((h, w), dtype=np.uint8)
     m = np.zeros((h, w), dtype=np.uint8)
 
-    # Hijab hood framing face (labeled as MP_CLASS_CLOTHES around face skin)
+    # hijab hood framing face (labeled as MP_CLASS_CLOTHES around face skin)
     cv2.ellipse(person_mask, (256, 56), (34, 42), 0, 0, 360, 255, -1)
     cv2.ellipse(m, (256, 56), (34, 42), 0, 0, 360, MP_CLASS_CLOTHES, -1)
     cv2.ellipse(m, (256, 56), (20, 26), 0, 0, 360, MP_CLASS_FACE_SKIN, -1)
 
-    # Long black one-piece abaya below head (y=102..470) + bare hands
+    # long black one-piece abaya below head (y=102..470) + bare hands
     cv2.rectangle(person_mask, (186, 102), (326, 470), 255, -1)
     cv2.rectangle(m, (186, 102), (326, 470), MP_CLASS_CLOTHES, -1)
     cv2.circle(m, (186, 260), 12, MP_CLASS_BODY_SKIN, -1)
     cv2.circle(m, (326, 260), 12, MP_CLASS_BODY_SKIN, -1)
 
     parts = parse_body_parts(rgb, person_mask, keypoints_dict=None, multiclass_map=m)
-    # Hijab around upper face & crown must be protected, never treated as replaceable torso clothing
+    # hijab around upper face & crown must be protected, never treated as replaceable torso clothing
     assert parts["preserve_mask"][24, 256] == 255
     assert parts["semantic_clothes_mask"][24, 256] == 0
     assert parts["preserve_mask"][56, 228] == 255
     assert parts["semantic_clothes_mask"][56, 228] == 0
-    # Lower abaya remains active clothing, and inferred build must not collapse to "broad"
+    # lower abaya remains active clothing, and inferred build must not collapse to "broad"
     assert parts["semantic_clothes_mask"][260, 256] == 255
     assert parts["body_profile"]["body_scale_category"] in ("slim", "medium")
 
 
 def test_two_piece_long_coat_flaps_stay_in_upper_and_out_of_lower() -> None:
     scene, keypoints = _build_synthetic_person_scene(one_piece=False)
-    # Recolor shirt->navy coat + dark charcoal trousers and add navy coat flaps below waist (y=325..405)
+    # recolor shirt->navy coat + dark charcoal trousers and add navy coat flaps below waist
     coat_rgb = (30, 68, 170)
     trouser_rgb = (48, 52, 62)
     cx = 320
     scene[172:325, cx - 78 : cx + 78] = coat_rgb
     scene[325:465, cx - 66 : cx - 10] = trouser_rgb
     scene[325:465, cx + 10 : cx + 66] = trouser_rgb
-    # Outer coat flaps extending down on both sides of the trousers
+    # outer coat flaps extending down on both sides of the trousers
     scene[325:405, cx - 92 : cx - 68] = coat_rgb
     scene[325:405, cx + 68 : cx + 92] = coat_rgb
 
@@ -367,7 +367,7 @@ def test_two_piece_long_coat_flaps_stay_in_upper_and_out_of_lower() -> None:
         == 0
     )
 
-    # Map flap coordinate (cx - 80, y = 365) into resized 512x512 space
+    # map flap coordinate (cx - 80, y = 365) into resized 512x512 space
     info = out["transform_info"]
     fx = int(round((cx - 80) * float(info["scale"]) + float(info["pad_left"])))
     fy = int(round(365 * float(info["scale"]) + float(info["pad_top"])))
@@ -401,14 +401,14 @@ def test_standardized_team_api_and_handoff_contracts() -> None:
 
     scene, keypoints = _build_synthetic_person_scene(one_piece=False)
 
-    # Combined mask cleaner + edge feathering helper
+    # combined mask cleaner + edge feathering helper
     sample_mask = np.zeros((100, 100), dtype=np.uint8)
     sample_mask[20:80, 20:80] = 255
     refined, alpha = refine_and_feather_mask(sample_mask)
     assert refined.dtype == np.uint8 and refined.shape == (100, 100)
     assert alpha.dtype == np.float32 and 0.0 <= float(alpha.min()) <= float(alpha.max()) <= 1.0
 
-    # Shared single-pass output formatted for both Mohamed Alaa and Nabil
+    # shared single-pass output formatted for both Mohamed Alaa and Nabil
     base = pkg.generate_clothing_agnostic_mask(
         scene, keypoints_dict=keypoints, segmentation_method="grabcut"
     )
@@ -425,7 +425,7 @@ def test_standardized_team_api_and_handoff_contracts() -> None:
         "keypoints_resized",
     }.issubset(tryon_from_base.keys())
 
-    # Direct handoffs with catalog_clothing_type mapping ("Tops", "Bottoms")
+    # direct handoffs with catalog_clothing_type mapping ("Tops", "Bottoms")
     ai_top = deliver_to_ai_models(
         scene,
         keypoints_dict=keypoints,

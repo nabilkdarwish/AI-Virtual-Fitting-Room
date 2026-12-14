@@ -19,24 +19,24 @@ DEFAULT_REFINER_CHECKPOINT = CHECKPOINTS_DIR / "tryon_refiner_best.pt"
 class ModelConfig:
     """Immutable configuration controlling VTON model loading, inference precision, and safety limits."""
 
-    # Active backend ("tryon_refiner" for real-time GPU/CPU neural synthesis, or "sd_inpaint" optional)
+    # active backend
     active_backend: str = "tryon_refiner"
     checkpoint_path: Path = DEFAULT_REFINER_CHECKPOINT
 
-    # Hardware execution settings
-    device: str = "auto"  # Options: "auto", "cuda", "cpu"
-    use_fp16: bool = True  # Half-precision autocast on CUDA for speed & low VRAM
-    enable_cpu_fallback: bool = True  # Automatic CPU fallback if CUDA OOM or GPU unavailable
-    min_free_vram_mb: float = 256.0  # Minimum free GPU memory required before allocating CUDA tensors
+    # hardware execution settings
+    device: str = "auto"  # options: "auto", "cuda", "cpu"
+    use_fp16: bool = True  # half-precision autocast on CUDA for speed & low VRAM
+    enable_cpu_fallback: bool = True  # automatic CPU fallback if CUDA OOM or GPU unavailable
+    min_free_vram_mb: float = 256.0  # minimum free GPU memory required before allocating CUDA tensors
 
-    # Model resolution & synthesis settings
-    input_size: int = 192  # Overridden automatically by checkpoint metadata when present
-    output_size: tuple[int, int] | None = None  # None preserves person_image resolution (e.g. 512x512)
-    shading_blend_weight: float = 0.35  # Strength of neural LAB luminance fold/shadow transfer
-    core_texture_fidelity: float = 0.86  # Preserves sharp garment logos/patterns inside torso core
-    preserve_mask_dilate_px: int = 5  # Extra safety border around face, hair, neck, and hands
+    # model resolution & synthesis settings
+    input_size: int = 192  # overridden automatically by checkpoint metadata when present
+    output_size: tuple[int, int] | None = None  # none preserves person_image resolution (e.g. 512x512)
+    shading_blend_weight: float = 0.35  # strength of neural LAB luminance fold/shadow transfer
+    core_texture_fidelity: float = 0.86  # preserves sharp garment logos/patterns inside torso core
+    preserve_mask_dilate_px: int = 5  # extra safety border around face, hair, neck, and hands
 
-    # Optional diffusion inpainting parameters (only used if active_backend == "sd_inpaint")
+    # optional diffusion inpainting parameters (only used if active_backend == "sd_inpaint")
     diffusion_model_id: str = "runwayml/stable-diffusion-inpainting"
     num_inference_steps: int = 20
     guidance_scale: float = 7.5

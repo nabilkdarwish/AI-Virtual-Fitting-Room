@@ -85,19 +85,19 @@ def _build_bgr_person(height: int = 480, width: int = 640, closeup: bool = False
     shirt_bgr = (195, 95, 35)
     pants_bgr = (68, 52, 45)
 
-    # Head & neck
+    # head & neck
     cv2.circle(img, (cx, int(height * 0.22)), 42, hair_bgr, -1)
     cv2.circle(img, (cx, int(height * 0.24)), 34, skin_bgr, -1)
     cv2.rectangle(img, (cx - 16, int(height * 0.29)), (cx + 16, int(height * 0.37)), skin_bgr, -1)
 
-    # Torso + sleeves
+    # torso + sleeves
     y_sh = int(height * 0.37)
     y_hip = height - 1 if closeup else int(height * 0.68)
     cv2.rectangle(img, (cx - 80, y_sh), (cx + 80, y_hip), shirt_bgr, -1)
     cv2.line(img, (cx - 80, y_sh + 15), (cx - 122, int(height * 0.57)), shirt_bgr, 22)
     cv2.line(img, (cx + 80, y_sh + 15), (cx + 122, int(height * 0.57)), shirt_bgr, 22)
 
-    # Forearms & hands (left hand overlapping torso)
+    # forearms & hands (left hand overlapping torso)
     cv2.line(img, (cx - 122, int(height * 0.57)), (cx - 128, int(height * 0.71)), skin_bgr, 16)
     cv2.circle(img, (cx - 128, int(height * 0.71)), 15, skin_bgr, -1)
     cv2.line(img, (cx + 122, int(height * 0.57)), (int(width * 0.54), int(height * 0.52)), skin_bgr, 16)
@@ -148,7 +148,7 @@ def test_cv_to_ip_handoff_tuple_unwraps_all_landmarks_and_protects_skin() -> Non
         ):
             assert expected in mapped, f"Missing unwrapped landmark from 01_CV handoff: {expected}"
 
-        # Face and left wrist overlapping the torso must stay strictly protected
+        # face and left wrist overlapping the torso must stay strictly protected
         nx, ny = map(int, map(round, mapped["nose"]))
         wx, wy = map(int, map(round, mapped["left_wrist"]))
         assert out["preserve_mask"][ny, nx] == 255

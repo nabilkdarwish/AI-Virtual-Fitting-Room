@@ -1,5 +1,5 @@
 /**
- * Main UI controller for Atelier — Virtual Fitting Studio.
+ * Main UI controller for Atelier - Virtual Fitting Studio.
  */
 
 import { api } from "./services/api.js";
@@ -317,7 +317,6 @@ async function refreshLookbook() {
   }
 }
 
-// ---- Wire Controls ----
 function bindEvents(wsClient) {
   el.btnStartWebcamHero.addEventListener("click", async () => renderSession(await api.startMirror("webcam")));
   el.btnStartAdultHero.addEventListener("click", async () => renderSession(await api.startMirror("adult_photo")));
@@ -451,7 +450,7 @@ function bindEvents(wsClient) {
       try {
         const res = await api.sendVoiceCommand(transcript);
         renderSession(res.state);
-        showToast(`Voice "${transcript}" — ${res.voice_action.message}`);
+        showToast(`Voice "${transcript}" - ${res.voice_action.message}`);
         if (res.snapshot) await refreshLookbook();
       } catch (err) {
         showToast(`Voice error: ${err.message}`);
@@ -474,7 +473,6 @@ function bindEvents(wsClient) {
   });
 }
 
-// ---- Boot ----
 async function init() {
   const wsClient = api.connectWebSocket({
     onState: (s) => renderSession(s),

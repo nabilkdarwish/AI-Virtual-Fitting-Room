@@ -55,7 +55,7 @@ def _compute_perceptual_distance(img_a: np.ndarray, img_b: np.ndarray) -> tuple[
     except Exception:
         pass
 
-    # Multi-scale structural + Sobel gradient perceptual proxy (lower = more similar, in [0, 1])
+    # multi-scale structural + Sobel gradient perceptual proxy (lower = more similar, in [0, 1])
     scores: list[float] = []
     for scale in (1.0, 0.5, 0.25):
         h, w = max(16, int(img_a.shape[0] * scale)), max(16, int(img_a.shape[1] * scale))
@@ -87,7 +87,7 @@ def evaluate_tryon_pair(
     ssim_val = float(skimage_ssim(reference_rgb, output_rgb, channel_axis=2, data_range=255))
     perc_dist, perc_metric_name = _compute_perceptual_distance(output_rgb, reference_rgb)
 
-    # Preserve-zone fidelity (face, hair, hands, neck) — ideal MAE near 0.0, PSNR > 40 dB
+    # preserve-zone fidelity (face, hair, hands, neck) - ideal MAE near 0.0, PSNR > 40 dB
     preserve_mae = 0.0
     preserve_psnr = 100.0
     if preserve_mask is not None and np.any(preserve_mask > 0):
@@ -97,7 +97,7 @@ def evaluate_tryon_pair(
         mse = float(np.mean(diff * diff))
         preserve_psnr = 100.0 if mse < 1e-6 else float(10.0 * np.log10((255.0**2) / mse))
 
-    # Illumination consistency (LAB luminance shift between output garment and original torso lighting)
+    # illumination consistency
     illumination_delta_l = 0.0
     if garment_mask is not None and np.any(garment_mask > 0):
         gm = garment_mask >= 128
@@ -183,7 +183,7 @@ def _find_demo_person_image() -> np.ndarray:
             return np.ascontiguousarray(bgr[44 : 44 + 512, 0:512])
         return bgr
 
-    # Deterministic synthetic fallback if no sample file exists
+    # deterministic synthetic fallback if no sample file exists
     img = np.full((512, 512, 3), (225, 225, 228), dtype=np.uint8)
     cv2.circle(img, (256, 110), 40, (140, 175, 225), -1)
     cv2.rectangle(img, (175, 175), (337, 345), (185, 85, 45), -1)
@@ -214,7 +214,7 @@ def run_full_evaluation(
     fp = FrameProcessor(config=VisionConfig(headless=True, static_image_mode=True, mirror_flip=False))
     prep = tryon_mod.GarmentPreparationPipeline()
 
-    # Pick 3 diverse, upright real HD male tops from catalog (navy polo, blue shirt, crisp white shirt)
+    # pick 3 diverse, upright real HD male tops from catalog
     if not garment_ids:
         preferred = ["HDM028", "HDM001", "HDM044"]
         available_ids = {g.product_id for g in prep.loader.list_items(target_category="Men", hd_only=True)}
@@ -241,7 +241,7 @@ def run_full_evaluation(
             ).to_dict()
             req = TryOnInferenceRequest.from_handoff(ai_inputs)
 
-            # Benchmark GPU FP16 & CPU FP32 once on the first garment
+            # benchmark GPU FP16 & CPU FP32 once on the first garment
             if idx == 0:
                 gpu_bench = benchmark_model_latency(gpu_model, req, warmup_runs=3, timed_runs=10)
                 cpu_bench = benchmark_model_latency(cpu_model, req, warmup_runs=2, timed_runs=6)
@@ -249,7 +249,7 @@ def run_full_evaluation(
             res = gpu_model.infer(req)
             naive_rgb = _build_naive_overlay_baseline(req)
 
-            # Compare both naive paste & neural output on preserve-zone fidelity and structural consistency
+            # compare both naive paste & neural output on preserve-zone fidelity and structural consistency
             m_neural = evaluate_tryon_pair(
                 output_rgb=res.tryon_image,
                 reference_rgb=req.person_image,
@@ -278,7 +278,7 @@ def run_full_evaluation(
                 }
             )
 
-            # 5-panel visual row: Person | Agnostic (02) | Aligned Garment (04) | Naive Paste | AI Try-On Output (03)
+            # 5-panel visual row: Person | Agnostic
             panels = [
                 req.person_image,
                 req.agnostic_image,
@@ -288,7 +288,7 @@ def run_full_evaluation(
             ]
             visual_rows.append(cv2.hconcat(panels))
 
-        # Save labeled visual showcase
+        # save labeled visual showcase
         if visual_rows:
             body = cv2.vconcat(visual_rows)
             panel_w = 512
@@ -318,7 +318,7 @@ def run_full_evaluation(
                 cv2.cvtColor(showcase, cv2.COLOR_RGB2BGR),
             )
 
-        # Save GPU vs CPU latency + checkpoint training metrics chart
+        # save GPU vs CPU latency + checkpoint training metrics chart
         fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.5, 4.3))
         devices = [
             f"{gpu_bench.get('device', 'cuda').upper()} ({gpu_bench.get('precision', 'fp16').upper()})",
@@ -384,7 +384,7 @@ if __name__ == "__main__":
 
     result = run_full_evaluation()
     print(json.dumps(result, indent=2))
-    # When clicked via IDE Run button on a desktop session, open visual showcase directly
+    # when clicked via IDE Run button on a desktop session, open visual showcase directly
     if "--no-show" not in sys.argv and (os.environ.get("DISPLAY") or sys.platform == "win32"):
         showcase_path = EXPERIMENTS_DIR / "vton_visual_showcase.png"
         if showcase_path.is_file():

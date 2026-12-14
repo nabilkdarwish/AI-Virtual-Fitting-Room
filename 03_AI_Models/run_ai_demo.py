@@ -27,7 +27,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-# Keep laptop CPU & fans cool during live webcam inference
+# keep laptop CPU & fans cool during live webcam inference
 os.environ.setdefault("OMP_NUM_THREADS", "4")
 os.environ.setdefault("MKL_NUM_THREADS", "4")
 
@@ -323,7 +323,7 @@ def run_interactive_demo(start_with_webcam: bool = True, self_test: bool = False
     adult_bgr = _find_demo_person_image()
     kids_bgr = _find_kids_sample_image()
     cam: CameraManager | None = None
-    # Source modes: "webcam" -> "adult_photo" -> "kids_photo" (if available)
+    # source modes: "webcam" -> "adult_photo" -> "kids_photo" (if available)
     source_modes: list[str] = ["adult_photo"]
     if kids_bgr is not None:
         source_modes.append("kids_photo")
@@ -379,7 +379,7 @@ def run_interactive_demo(start_with_webcam: bool = True, self_test: bool = False
                     continue
                 cv_res = fp_live.process_frame(raw_bgr)
                 frame_rgb, kp_dict = cv_res.to_handoff_tuple()
-                # Reset masks immediately when switching between Tops and Bottoms
+                # reset masks immediately when switching between Tops and Bottoms
                 if ip_worker.get_latest() is None or last_live_ctype != cur_garment.clothing_type:
                     mask_smoother = _MaskTemporalSmoother(alpha=0.35)
                     prep.aligner.reset_temporal_state()

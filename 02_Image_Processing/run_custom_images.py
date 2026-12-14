@@ -144,7 +144,7 @@ def _save_overview_grid(strips_rgb: list[np.ndarray], output_path: Path, max_row
         return
     selected = strips_rgb[:max_rows]
     grid = cv2.vconcat(selected) if len(selected) > 1 else selected[0]
-    # Scale down width slightly when stacking several rows to keep file size reasonable
+    # scale down width slightly when stacking several rows to keep file size reasonable
     target_w = 1600
     if grid.shape[1] > target_w:
         scale = target_w / float(grid.shape[1])

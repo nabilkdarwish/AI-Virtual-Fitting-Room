@@ -17,7 +17,7 @@ VALID_CLOTHING_TYPES = ("All", "Tops", "Bottoms", "Dresses", "Other")
 MAX_COLOR_LEN = 40
 MAX_TEXT_LEN = 300
 
-# Fields a client is allowed to change (telemetry & identity are owned by the backend only).
+# fields a client is allowed to change (telemetry & identity are owned by the backend only).
 CLIENT_MUTABLE_FIELDS = frozenset(
     {
         "view_mode",
@@ -51,23 +51,23 @@ class SessionState:
     camera_available: bool = True
     camera_error: str | None = None
 
-    # Simultaneous Outfit slots (single Top, single Bottom, or Full Outfit Top+Bottom)
+    # simultaneous Outfit slots (single Top, single Bottom, or Full Outfit Top+Bottom)
     top_id: str | None = "HDM_W01"
     bottom_id: str | None = None
 
-    # Display & rendering controls
+    # display & rendering controls
     view_mode: str = "mirror"  # "mirror" | "split" | "side_by_side"
     split_ratio: float = 0.50
     render_mode: str = "ai"  # "ai" (CUDA FP16) | "fast" (Geometric CPU)
     fullscreen_mirror: bool = False
 
-    # Active catalog filter context (used for Next / Prev & voice commands)
+    # active catalog filter context (used for Next / Prev & voice commands)
     filter_category: str = "All"
     filter_clothing_type: str = "All"
     filter_color: str = "All"
     filter_hd_only: bool = True
 
-    # Live telemetry (updated truthfully by LiveMirrorService)
+    # live telemetry (updated truthfully by LiveMirrorService)
     person_detected: bool = False
     active_engine_mode: str = "idle"
     device_used: str = "auto"
@@ -159,7 +159,7 @@ class SessionManager:
                 f = float(val)
             except (TypeError, ValueError) as exc:
                 raise ValueError(f"Invalid split_ratio: {val!r}") from exc
-            if f != f:  # NaN
+            if f != f:  # naN
                 raise ValueError("Invalid split_ratio: NaN")
             val = float(max(0.10, min(0.90, f)))
         elif key == "filter_category":

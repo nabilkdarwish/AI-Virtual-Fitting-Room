@@ -285,25 +285,32 @@ def _isolate_rgb_background_to_rgba(rgb: np.ndarray, clothing_type: str = "Tops"
 
     edges = cv2.Canny(cv2.GaussianBlur(gray_s, (5, 5), 0), 7, 22)
     edges = cv2.dilate(edges, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)), iterations=1)
-    # Bridge small contour breaks along bright sleeves/hems so wall flood never leaks into white chests
+    # Bridge small contour breaks on pale Tops, but NEVER close across the narrow gap between pant legs!
     barrier_raw = (edges > 0) | (grad_mag > (6.0 if is_white_on_white else 9.0))
-    has_barrier = cv2.morphologyEx(
-        barrier_raw.astype(np.uint8),
-        cv2.MORPH_CLOSE,
-        cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)),
-    ) > 0
+    if clothing_type == "Bottoms":
+        has_barrier = barrier_raw
+    else:
+        has_barrier = (
+            cv2.morphologyEx(
+                barrier_raw.astype(np.uint8),
+                cv2.MORPH_CLOSE,
+                cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)),
+            )
+            > 0
+        )
 
-    if is_white_on_white:
+    if clothing_type != "Bottoms" and is_white_on_white:
         flat_wall = (dist_min < 2.5) & (local_std < 1.1) & (~has_barrier)
-    elif center_chroma_p75 < 14.0 or center_surf_p50 < 26.0:
-        # Pale/white/ivory shirts on studio grey or beige walls: stay strictly inside wall band & respect edges!
+    elif clothing_type != "Bottoms" and (center_chroma_p75 < 14.0 or center_surf_p50 < 26.0):
+        # Pale/white/ivory Tops on studio grey or beige walls: stay strictly inside wall band & respect edges!
         flat_wall = ((dist_min < 7.5) & (local_std < 2.0) & (~has_barrier)) | ((dist_min < 4.0) & (~has_barrier))
     else:
         flat_wall = (
-            (dist_min < 13.0)
-            | ((surf_dist < 24.0) & (chroma < 12.0) & (local_std < 3.0) & (~has_barrier))
-            | ((edge_dist < 20.0) & (chroma < 11.0) & (local_std < 2.6) & (~has_barrier))
+            (dist_min < 14.0)
+            | ((surf_dist < 24.0) & (chroma < 12.0) & (local_std < 3.2))
+            | ((edge_dist < 20.0) & (chroma < 11.0) & (local_std < 2.8))
         )
+        is_white_on_white = False  # use full GrabCut cleanly for colorful garments & Bottoms inner-leg gaps
 
     _, cc_labels = cv2.connectedComponents(flat_wall.astype(np.uint8), connectivity=4)
     border_lbls = (

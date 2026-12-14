@@ -131,7 +131,28 @@ def normalize_clothing_type(clothing_type: str | None, article_type: str = "") -
         "tights",
     }:
         return "Bottoms"
-    if art in {"dresses", "jumpsuit", "rompers", "romper"}:
+    if art in {
+        "dresses",
+        "dress",
+        "jumpsuit",
+        "jumpsuits",
+        "rompers",
+        "romper",
+        "thobe",
+        "thobes",
+        "galabeya",
+        "galabeyas",
+        "jalabiya",
+        "jalabiyas",
+        "abaya",
+        "abayas",
+        "kaftan",
+        "kaftans",
+        "gown",
+        "gowns",
+        "robe",
+        "robes",
+    }:
         return "Dresses"
     if art in {
         "clothing set",
@@ -659,10 +680,10 @@ def extract_garment_parts(
             )
         return parts
 
-    # --- CASE B: Long-Sleeve Tops / Outerwear -> torso + left_sleeve + right_sleeve ---
-    if clothing_type in ("Tops", "Outerwear", "Other"):
+    # --- CASE B: Long-Sleeve Tops / Outerwear / Dresses -> torso + left_sleeve + right_sleeve ---
+    if clothing_type in ("Tops", "Outerwear", "Dresses", "Other"):
         tri_rows: list[tuple[int, tuple[int, int], tuple[int, int], tuple[int, int]]] = []
-        for frac in (0.76, 0.80, 0.84, 0.88, 0.91, 0.93, 0.95):
+        for frac in (0.50, 0.56, 0.62, 0.68, 0.74, 0.78, 0.82, 0.86, 0.89, 0.91, 0.93, 0.95):
             yi = int(np.clip(round(y0 + frac * gh), 0, h - 1))
             runs = _find_horizontal_runs(alpha_bin[yi], min_len=min_run)
             if len(runs) >= 3:
@@ -682,30 +703,55 @@ def extract_garment_parts(
         tx_r = float(np.median([m[1] for _, _, m, _ in tri_rows]))
         torso_w = max(16.0, tx_r - tx_l)
         torso_cx = 0.5 * (tx_l + tx_r)
-        y_armpit = y0 + 0.36 * gh
 
-        # Measure full outer garment edges at shoulder (0.14), bicep (0.24), elbow (0.56), wrist cuff (bottom)
+        # Measure true central torso bottom edge (handles cropped sweatshirts where sleeves dangle lower!)
+        core_l = max(0, int(round(tx_l + 0.16 * torso_w)))
+        core_r = min(w, int(round(tx_r - 0.16 * torso_w)) + 1)
+        core_ys = np.where(alpha_bin[:, core_l:core_r])[0] if core_r > core_l else np.array([], dtype=np.int64)
+        torso_y_bot = float(core_ys.max()) if len(core_ys) else float(y1)
+        torso_y_bot = float(np.clip(torso_y_bot, y0 + 0.42 * gh, y1))
+        t_gh = max(16.0, torso_y_bot - y0)
+
+        y_armpit = y0 + 0.36 * t_gh
+
+        # Measure full outer garment edges at shoulder, bicep, elbow, wrist cuff.
+        # For cropped tops where cuffs hang BELOW torso_y_bot (leaving 2 sleeve runs), track cuffs down to 0.95*gh!
         a_u8 = alpha_bin.astype(np.uint8) * 255
-        sh_lx, sh_rx, y_sh = _row_span(a_u8, 0.14, x0, x1)
+        sh_lx, sh_rx, y_sh = _row_span(a_u8, 0.14 * (t_gh / gh), x0, x1)
         bi_lx, bi_rx, y_bi = _row_span(a_u8, 0.24, x0, x1)
-        el_lx, el_rx, y_el = _row_span(a_u8, 0.56, x0, x1)
         wr_y_i, l_wr_run, _, r_wr_run = tri_rows[-1]
+        for frac in (0.80, 0.84, 0.88, 0.92, 0.95):
+            yi = int(np.clip(round(y0 + frac * gh), 0, h - 1))
+            if yi <= wr_y_i:
+                continue
+            runs = _find_horizontal_runs(alpha_bin[yi], min_len=min_run)
+            if len(runs) >= 2 and runs[0][1] < torso_cx and runs[-1][0] > torso_cx:
+                wr_y_i = yi
+                l_wr_run = runs[0]
+                r_wr_run = runs[-1]
         y_wr = float(wr_y_i)
+        if y_wr <= y_bi + max(12.0, 0.12 * gh):
+            return {}
+        el_row = min(tri_rows, key=lambda r: abs(r[0] - 0.5 * (y_bi + y_wr)))
+        y_el = float(el_row[0])
+        el_lx = float(el_row[1][0])
+        el_rx = float(el_row[3][1])
 
         # Build clean anatomical seam:
         # - Torso keeps the ENTIRE full shoulder-to-shoulder top cap [sh_lx..sh_rx] above armpit
-        #   so collar + BOTH shoulders render in one continuous gap-free piece, tapering into [tx_l..tx_r] at armpit!
-        # - Sleeves stay strictly outside [tx_l..tx_r] below armpit and extend generously inward behind
-        #   the torso shoulder cap above armpit so rotating arms NEVER create a seam crack or shoulder gap.
+        #   so collar + BOTH shoulders render in one continuous gap-free piece, tapering into [tx_l..tx_r] at armpit,
+        #   and stops cleanly at torso_y_bot so cropped bottoms never pull transparent/ghost pixels!
         yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
         above_t = np.clip((y_armpit - yy) / max(10.0, y_armpit - y_sh), 0.0, 1.0)
 
         t_left_edge = tx_l + above_t * (sh_lx - tx_l)
         t_right_edge = tx_r + above_t * (sh_rx - tx_r)
         feather_px = max(5.0, 0.025 * torso_w)
-        torso_w_mask = np.clip((xx - (t_left_edge - feather_px)) / (2.0 * feather_px), 0.0, 1.0) * np.clip(
+        horiz_mask = np.clip((xx - (t_left_edge - feather_px)) / (2.0 * feather_px), 0.0, 1.0) * np.clip(
             ((t_right_edge + feather_px) - xx) / (2.0 * feather_px), 0.0, 1.0
         )
+        bot_mask = np.clip((torso_y_bot + feather_px - yy) / (2.0 * feather_px), 0.0, 1.0)
+        torso_w_mask = horiz_mask * bot_mask
 
         # Sleeves overlap slightly inside tx_l/tx_r below armpit and well behind shoulder cap above armpit
         ls_cut_x = tx_l + above_t * (0.24 * torso_w)
@@ -714,17 +760,17 @@ def extract_garment_parts(
         rs_cut_x = tx_r - above_t * (0.24 * torso_w)
         rs_w_mask = np.clip((xx - (rs_cut_x - feather_px)) / (2.0 * feather_px), 0.0, 1.0)
 
-        # Torso 12-pt mesh: full shoulder cap at row 0, tapering into straight torso walls at rows 1..3
+        # Torso 12-pt mesh: shoulder cap tapering into true torso walls down to torso_y_bot
         torso_pts: list[list[float]] = [
             [sh_lx, y_sh],
             [torso_cx, y_sh],
             [sh_rx, y_sh],
         ]
         for frac in (0.38, 0.70, 0.96):
-            yi = y0 + frac * gh
+            yi = y0 + frac * t_gh
             torso_pts.extend([[tx_l, yi], [torso_cx, yi], [tx_r, yi]])
 
-        # Sleeves 6-pt bone meshes: level horizontal pairs (bicep -> elbow -> wrist) — zero parallelogram ballooning!
+        # Sleeves 6-pt bone meshes: level horizontal pairs (bicep -> elbow -> wrist)
         ls_pts = np.array(
             [
                 [bi_lx, y_bi],
@@ -817,12 +863,19 @@ class GarmentLoader:
                     )
                 except (TypeError, ValueError):
                     hem_extension_ratio = None
+                norm_ctype = normalize_clothing_type(rec.get("clothing_type"), art)
+                pname_cf = pname.casefold()
+                if norm_ctype == "Tops" and any(
+                    kw in pname_cf
+                    for kw in ("galabeya", "galabiya", "jalabiya", "thobe", "abaya", "kaftan", "maxi dress", "evening gown")
+                ):
+                    norm_ctype = "Dresses"
                 items.append(
                     GarmentItem(
                         product_id=pid,
                         product_name=pname,
                         target_category=str(rec.get("target_category", "Men")),
-                        clothing_type=normalize_clothing_type(rec.get("clothing_type"), art),
+                        clothing_type=norm_ctype,
                         article_type=art or "Tops",
                         color=str(rec.get("color", "Unknown")),
                         image_path=img_path,
@@ -954,6 +1007,26 @@ class GarmentLoader:
             clothing_type=norm_type,
             alpha_threshold=self.config.alpha_threshold,
         )
+        out_meta = dict(metadata or {})
+        if norm_type != "Bottoms":
+            alpha_fg = alpha_mask >= self.config.alpha_threshold
+            fg_ys, fg_xs = np.where(alpha_fg)
+            if len(fg_ys) > 0 and len(fg_xs) > 0:
+                fy0, fy1 = int(fg_ys.min()), int(fg_ys.max())
+                fx0, fx1 = int(fg_xs.min()), int(fg_xs.max())
+                fcx = 0.5 * (fx0 + fx1)
+                c_half = max(3, int(round(0.08 * max(1, fx1 - fx0))))
+                c_ys = np.where(alpha_fg[:, max(0, int(fcx) - c_half) : min(alpha_mask.shape[1], int(fcx) + c_half + 1)])[0]
+                center_h = float(int(c_ys.max()) - int(c_ys.min())) if len(c_ys) else float(max(1, fy1 - fy0))
+                if "torso" in parts:
+                    tpts = parts["torso"].control_points
+                    torso_core_w = max(8.0, float(tpts[5, 0] - tpts[3, 0]))
+                    center_h = max(8.0, float(tpts[-1, 1] - float(fy0)))
+                else:
+                    # Estimate core waist/chest width ignoring flared sleeves where possible
+                    waist_lx, waist_rx, _ = _row_span((alpha_fg.astype(np.uint8) * 255), 0.72, float(fx0), float(fx1))
+                    torso_core_w = max(8.0, float(waist_rx - waist_lx))
+                out_meta["torso_aspect_ratio"] = round(center_h / torso_core_w, 3)
         return LoadedGarment(
             rgba=cropped,
             rgb=rgb,
@@ -962,7 +1035,7 @@ class GarmentLoader:
             anchors=anchors,
             control_points=ctrl_pts,
             control_labels=ctrl_labels,
-            metadata=dict(metadata or {}),
+            metadata=out_meta,
             parts=parts,
         )
 

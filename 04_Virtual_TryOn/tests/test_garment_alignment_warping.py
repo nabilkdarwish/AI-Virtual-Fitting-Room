@@ -271,3 +271,51 @@ def test_articulated_pose_following_sleeves_pants_and_kids() -> None:
     for gid in ("HDB_T01", "HDG_T01"):
         kid_top = loader.load(gid)
         assert {"torso", "left_sleeve", "right_sleeve"}.issubset(kid_top.parts.keys())
+
+
+def test_galabeya_onepiece_and_real_garment_lengths() -> None:
+    """Verify full-length one-piece Galabeya/Dresses and cropped/regular/longline top hem scaling."""
+    loader = tryon.GarmentLoader()
+    aligner = tryon.GarmentAligner()
+    kp_full = {
+        "nose": (256.0, 90.0),
+        "left_shoulder": (300.0, 155.0),
+        "right_shoulder": (212.0, 155.0),
+        "left_elbow": (322.0, 225.0),
+        "right_elbow": (190.0, 225.0),
+        "left_wrist": (326.0, 285.0),
+        "right_wrist": (186.0, 285.0),
+        "left_hip": (286.0, 275.0),
+        "right_hip": (226.0, 275.0),
+        "left_knee": (286.0, 385.0),
+        "right_knee": (226.0, 385.0),
+        "left_ankle": (286.0, 480.0),
+        "right_ankle": (226.0, 480.0),
+    }
+
+    cropped = loader.load("HDW052")
+    regular = loader.load("HDM028")
+    kurta = loader.load("HDM003")
+    galabeya = loader.load("HDM004")
+    long_dress = loader.load("HDW011")
+
+    assert galabeya.clothing_type == "Dresses"
+    assert long_dress.clothing_type == "Dresses"
+
+    def _hem_y(garment: tryon.LoadedGarment) -> float:
+        geom = aligner.align(garment, kp_full, target_shape=(512, 512))
+        if geom.articulated_parts:
+            for part in geom.articulated_parts:
+                if part.name == "torso":
+                    return float(part.dst_points[-1, 1])
+        return float(geom.dst_points[-1, 1])
+
+    y_crop = _hem_y(cropped)
+    y_reg = _hem_y(regular)
+    y_kurta = _hem_y(kurta)
+    y_dress = _hem_y(long_dress)
+    y_galabeya = _hem_y(galabeya)
+
+    assert y_crop < y_reg - 10.0
+    assert y_reg + 25.0 < y_kurta < y_dress
+    assert y_galabeya > kp_full["left_knee"][1] + 15.0

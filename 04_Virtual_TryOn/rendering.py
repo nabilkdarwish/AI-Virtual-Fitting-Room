@@ -103,6 +103,7 @@ def _harmonize_geometric_lighting(
     elif person_mask is not None and np.count_nonzero(person_mask >= 128) >= 80:
         ref_src = person_mask
 
+    bright_w = np.clip((c_lab[:, :, 0] - 175.0) / 55.0, 0.0, 1.0)
     if ref_src is not None:
         p_s = person_rgb[::4, ::4]
         r_s = ref_src[::4, ::4] >= 128
@@ -111,11 +112,18 @@ def _harmonize_geometric_lighting(
             vals = p_lab[r_s]
             room_l = float(np.median(vals[:, 0]))
             exp_ratio = float(np.clip(room_l / 155.0, 0.78, 1.12))
-            c_lab[:, :, 0] = np.clip(c_lab[:, :, 0] * (0.55 + 0.45 * exp_ratio), 0.0, 255.0)
+            dark_scale = 0.55 + 0.45 * exp_ratio
+            bright_scale = max(1.02, 0.86 + 0.16 * exp_ratio)
+            c_lab[:, :, 0] = np.clip(
+                c_lab[:, :, 0] * (dark_scale * (1.0 - bright_w) + bright_scale * bright_w),
+                0.0,
+                255.0,
+            )
             room_a = float(np.median(vals[:, 1])) - 128.0
             room_b = float(np.median(vals[:, 2])) - 128.0
-            c_lab[:, :, 1] = np.clip(c_lab[:, :, 1] + np.clip(room_a * 0.12, -5.0, 5.0), 0.0, 255.0)
-            c_lab[:, :, 2] = np.clip(c_lab[:, :, 2] + np.clip(room_b * 0.14, -6.0, 6.0), 0.0, 255.0)
+            cast_damp = 1.0 - 0.80 * bright_w
+            c_lab[:, :, 1] = np.clip(c_lab[:, :, 1] + np.clip(room_a * 0.12, -5.0, 5.0) * cast_damp, 0.0, 255.0)
+            c_lab[:, :, 2] = np.clip(c_lab[:, :, 2] + np.clip(room_b * 0.14, -6.0, 6.0) * cast_damp, 0.0, 255.0)
 
     col_any = np.any(cloth_bool, axis=0)
     xs_idx = np.flatnonzero(col_any)
@@ -125,7 +133,8 @@ def _harmonize_geometric_lighting(
         cx = 0.5 * (x_min + x_max)
         xs_grid = np.arange(cloth_rgb.shape[1], dtype=np.float32)[None, :]
         norm_x = np.clip((xs_grid - cx) / half_w, -1.0, 1.0)
-        cyl_shade = 0.87 + 0.13 * np.sqrt(np.maximum(0.0, 1.0 - 0.65 * norm_x * norm_x))
+        cyl_curve = np.sqrt(np.maximum(0.0, 1.0 - 0.65 * norm_x * norm_x))
+        cyl_shade = (0.87 + 0.13 * cyl_curve) * (1.0 - bright_w) + (0.96 + 0.04 * cyl_curve) * bright_w
         c_lab[:, :, 0] = np.clip(c_lab[:, :, 0] * cyl_shade, 0.0, 255.0)
 
     return cv2.cvtColor(c_lab.astype(np.uint8), cv2.COLOR_LAB2RGB)
@@ -372,18 +381,32 @@ class GarmentRenderer:
             if clothing_type == "Bottoms" and waist_cut > 4:
                 cm_bin = cm_bin.copy()
                 cm_bin[: waist_cut + 4, :] = False
+            elif clothing_type == "Dresses":
+                wa_ys_all = np.where(wa_full >= 0.25)[0]
+                if len(wa_ys_all):
+                    cm_bin = cm_bin.copy()
+                    cm_bin[min(h, int(wa_ys_all.max()) + 4) :, :] = False
             cm_area = int(np.count_nonzero(cm_bin))
             if cm_area >= 400:
                 leftover = cm_bin & (eff_alpha < 0.15) & (pr_u8 == 0)
                 if bundle.preserve_mask is not None:
                     leftover = leftover & (bundle.preserve_mask < 128)
                 lo_area = int(np.count_nonzero(leftover))
-                max_lo = int(0.35 * cm_area) if clothing_type == "Bottoms" else int(0.32 * cm_area)
+                if clothing_type == "Dresses":
+                    max_lo = int(0.78 * cm_area)
+                elif clothing_type == "Bottoms":
+                    max_lo = int(0.45 * cm_area)
+                else:
+                    max_lo = int(0.65 * cm_area)
                 if 20 <= lo_area <= max_lo:
                     lo_u8 = leftover.astype(np.uint8) * 255
                     lo_u8 = cv2.dilate(lo_u8, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
                     if clothing_type == "Bottoms" and waist_cut > 4:
                         lo_u8[: waist_cut + 4, :] = 0
+                    elif clothing_type == "Dresses":
+                        wa_ys_all = np.where(wa_full >= 0.25)[0]
+                        if len(wa_ys_all):
+                            lo_u8[min(h, int(wa_ys_all.max()) + 4) :, :] = 0
                     if bundle.preserve_mask is not None:
                         lo_u8[bundle.preserve_mask >= 128] = 0
                     lo_u8[eff_alpha >= 0.45] = 0
@@ -398,8 +421,8 @@ class GarmentRenderer:
                             inpaintRadius=5,
                             flags=cv2.INPAINT_TELEA,
                         )
-                        lo_soft = cv2.GaussianBlur(lo_u8.astype(np.float32) / 255.0, (5, 5), 1.0)
-                        eff_alpha = np.maximum(eff_alpha, lo_soft * 0.92).astype(np.float32)
+                        lo_soft = np.clip(cv2.GaussianBlur(lo_u8.astype(np.float32) / 255.0, (5, 5), 0.9) * 1.15, 0.0, 1.0)
+                        eff_alpha = np.maximum(eff_alpha, lo_soft).astype(np.float32)
 
         a3 = np.minimum(eff_alpha, wa_full)[:, :, None]
         blended = np.clip(

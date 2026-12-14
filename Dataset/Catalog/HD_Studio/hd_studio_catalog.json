@@ -117,7 +117,9 @@
     "color": "Blue",
     "is_hd": true,
     "dataset_source": "VITON-HD",
-    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM001.png"
+    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM001.png",
+    "body_length_profile": "long",
+    "hem_extension_ratio": 0.40
   },
   {
     "product_id": "HDM003",
@@ -129,19 +131,23 @@
     "color": "Navy Blue",
     "is_hd": true,
     "dataset_source": "VITON-HD",
-    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM003.png"
+    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM003.png",
+    "body_length_profile": "mid-thigh",
+    "hem_extension_ratio": 0.55
   },
   {
     "product_id": "HDM004",
-    "product_name": "Crisp White Drawstring Tunic Shirt",
+    "product_name": "Crisp White Drawstring Thobe / Galabeya",
     "target_category": "Men",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Shirts",
+    "clothing_type": "Dresses",
+    "sub_category": "Apparel Set",
+    "article_type": "Dresses",
     "color": "White",
     "is_hd": true,
     "dataset_source": "VITON-HD",
-    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM004.png"
+    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM004.png",
+    "body_length_profile": "calf",
+    "hem_extension_ratio": 1.25
   },
   {
     "product_id": "HDM006",
@@ -205,7 +211,9 @@
     "color": "Beige",
     "is_hd": true,
     "dataset_source": "VITON-HD",
-    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM015.png"
+    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM015.png",
+    "body_length_profile": "long",
+    "hem_extension_ratio": 0.28
   },
   {
     "product_id": "HDM020",
@@ -241,7 +249,9 @@
     "color": "Grey",
     "is_hd": true,
     "dataset_source": "VITON-HD",
-    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM029.png"
+    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM029.png",
+    "body_length_profile": "long",
+    "hem_extension_ratio": 0.38
   },
   {
     "product_id": "HDM034",
@@ -253,7 +263,9 @@
     "color": "Green",
     "is_hd": true,
     "dataset_source": "VITON-HD",
-    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM034.png"
+    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM034.png",
+    "body_length_profile": "mid-thigh",
+    "hem_extension_ratio": 0.48
   },
   {
     "product_id": "HDM035",
@@ -277,7 +289,9 @@
     "color": "White",
     "is_hd": true,
     "dataset_source": "VITON-HD",
-    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM044.png"
+    "image_path": "Dataset/Catalog/HD_Studio/Men/HDM044.png",
+    "body_length_profile": "mid-thigh",
+    "hem_extension_ratio": 0.50
   },
   {
     "product_id": "HDM048",
@@ -353,15 +367,17 @@
   },
   {
     "product_id": "HDW011",
-    "product_name": "Black High-Low Long-Sleeve Tunic",
+    "product_name": "Black High-Low Long-Sleeve Tunic Dress",
     "target_category": "Women",
-    "clothing_type": "Tops",
-    "sub_category": "Topwear",
-    "article_type": "Tunics",
+    "clothing_type": "Dresses",
+    "sub_category": "Apparel Set",
+    "article_type": "Dresses",
     "color": "Black",
     "is_hd": true,
     "image_path": "Dataset/Catalog/HD_Studio/Women/HDW011.png",
-    "dataset_source": "VITON-HD"
+    "dataset_source": "VITON-HD",
+    "body_length_profile": "knee",
+    "hem_extension_ratio": 0.92
   },
   {
     "product_id": "HDW015",
@@ -385,7 +401,9 @@
     "color": "Grey",
     "is_hd": true,
     "image_path": "Dataset/Catalog/HD_Studio/Women/HDW016.png",
-    "dataset_source": "VITON-HD"
+    "dataset_source": "VITON-HD",
+    "body_length_profile": "long",
+    "hem_extension_ratio": 0.25
   },
   {
     "product_id": "HDW017",
@@ -469,7 +487,9 @@
     "color": "Grey",
     "is_hd": true,
     "image_path": "Dataset/Catalog/HD_Studio/Women/HDW027.png",
-    "dataset_source": "VITON-HD"
+    "dataset_source": "VITON-HD",
+    "body_length_profile": "cropped",
+    "hem_extension_ratio": -0.15
   },
   {
     "product_id": "HDW031",
@@ -661,7 +681,9 @@
     "color": "Navy Blue",
     "is_hd": true,
     "image_path": "Dataset/Catalog/HD_Studio/Women/HDW052.png",
-    "dataset_source": "VITON-HD"
+    "dataset_source": "VITON-HD",
+    "body_length_profile": "cropped",
+    "hem_extension_ratio": -0.20
   },
   {
     "product_id": "HDW053",
@@ -685,7 +707,9 @@
     "color": "Black",
     "is_hd": true,
     "image_path": "Dataset/Catalog/HD_Studio/Women/HDW054.png",
-    "dataset_source": "VITON-HD"
+    "dataset_source": "VITON-HD",
+    "body_length_profile": "cropped",
+    "hem_extension_ratio": -0.16
   },
   {
     "product_id": "HDW055",

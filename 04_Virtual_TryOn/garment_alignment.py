@@ -17,42 +17,137 @@ except ImportError:
 
 
 def _top_hem_extension_ratio(garment: LoadedGarment) -> float:
-    """Return the body-length extension below a regular hip-length top, in shoulder widths."""
+    """Return the signed length offset relative to a regular hip-length top, in shoulder widths."""
     metadata = garment.metadata or {}
     explicit = metadata.get("hem_extension_ratio")
     if explicit is not None:
         try:
             value = float(explicit)
             if math.isfinite(value):
-                return float(np.clip(value, 0.0, 1.5))
+                return float(np.clip(value, -0.25, 1.60))
         except (TypeError, ValueError):
             pass
 
     profile = str(metadata.get("body_length_profile", metadata.get("hem_length", ""))).strip().casefold()
     profile_ratios = {
+        "cropped": -0.18,
+        "crop": -0.18,
+        "short": -0.14,
         "hip": 0.0,
         "regular": 0.0,
-        "long": 0.45,
-        "longline": 0.45,
+        "long": 0.40,
+        "longline": 0.40,
         "tunic": 0.45,
         "mid-thigh": 0.55,
         "thigh": 0.55,
-        "knee": 1.0,
+        "knee": 0.95,
+        "calf": 1.25,
+        "maxi": 1.35,
+        "ankle": 1.40,
     }
     if profile in profile_ratios:
         return profile_ratios[profile]
 
+    name = str(metadata.get("product_name", "")).strip().casefold()
+    if any(kw in name for kw in ("cropped", "crop top", "crop sweater", "crop sweatshirt", "bolero")):
+        return -0.18
+
     article = str(metadata.get("article_type", "")).strip().casefold()
     if article in {"kurta", "kurtas", "kurti", "kurtis", "tunic", "tunics"}:
-        return 0.45
+        return 0.48
 
-    name = str(metadata.get("product_name", "")).strip().casefold()
     if "longline" in name or any(
         phrase in name
-        for phrase in ("long shirt", "long tunic", "long kurta", "long coat", "long cardigan")
+        for phrase in ("long shirt", "long tunic", "long kurta", "long coat", "long cardigan", "galabeya", "thobe")
     ):
-        return 0.45
+        return 0.48
+
+    # Infer subtle cropped vs. longer cut from true isolated 3-part torso aspect when unannotated
+    if "torso" in (garment.parts or {}) and metadata.get("torso_aspect_ratio") is not None:
+        try:
+            asp = float(metadata["torso_aspect_ratio"])
+            if math.isfinite(asp):
+                if asp < 1.38:
+                    return float(np.clip((asp - 1.38) * 0.45, -0.18, 0.0))
+                if asp > 1.75:
+                    return float(np.clip((asp - 1.75) * 0.35, 0.0, 0.25))
+        except (TypeError, ValueError):
+            pass
     return 0.0
+
+
+def _compute_dress_length_px(
+    garment: LoadedGarment,
+    torso_h: float,
+    sw: float,
+    sh_center: np.ndarray,
+    kp: dict[str, tuple[float, float]],
+    cfg: TryOnConfig,
+) -> float:
+    """Compute target dress / galabeya / robe vertical drop from shoulder center in pixels."""
+    knee_dist: float | None = None
+    if "left_knee" in kp and "right_knee" in kp:
+        knee_y = 0.5 * (float(kp["left_knee"][1]) + float(kp["right_knee"][1]))
+        if knee_y - float(sh_center[1]) > torso_h * 1.15:
+            knee_dist = knee_y - float(sh_center[1])
+
+    ankle_dist: float | None = None
+    if "left_ankle" in kp and "right_ankle" in kp:
+        ankle_y = 0.5 * (float(kp["left_ankle"][1]) + float(kp["right_ankle"][1]))
+        if ankle_y - float(sh_center[1]) > torso_h * 1.45:
+            ankle_dist = ankle_y - float(sh_center[1])
+
+    metadata = garment.metadata or {}
+    profile = str(metadata.get("body_length_profile", "")).strip().casefold()
+    ext = _top_hem_extension_ratio(garment)
+    if profile in {"calf", "ankle", "maxi"} or ext >= 1.10:
+        if knee_dist is not None and ankle_dist is not None and ankle_dist > knee_dist:
+            return knee_dist + 0.50 * (ankle_dist - knee_dist)
+        if knee_dist is not None:
+            return knee_dist * 1.28
+        return max(torso_h * 2.25, torso_h + ext * sw)
+
+    if knee_dist is not None:
+        return knee_dist * 1.05
+    return max(torso_h * (1.0 + cfg.dress_hem_drop_ratio), torso_h + max(0.75, ext) * sw)
+
+
+def _compute_collar_top_offset(
+    sh_center: np.ndarray,
+    sw: float,
+    kp: dict[str, tuple[float, float]],
+    mask_y_top: float | None = None,
+) -> float:
+    """Place collar top cleanly at the neck base, covering old shirt collars without touching chin."""
+    y_collar_top = -0.30 * sw
+    if mask_y_top is not None:
+        cand_top = mask_y_top - float(sh_center[1])
+        if -0.36 * sw <= cand_top <= -0.16 * sw:
+            y_collar_top = min(y_collar_top, cand_top)
+    if "nose" in kp:
+        nose_off = float(kp["nose"][1]) - float(sh_center[1])
+        y_collar_top = max(y_collar_top, nose_off + 0.38 * abs(nose_off))
+    return float(y_collar_top)
+
+
+def _compute_top_hem_offset(
+    garment: LoadedGarment,
+    torso_h: float,
+    sw: float,
+    sh_center: np.ndarray,
+    mask_y_bottom: float | None = None,
+) -> float:
+    """Compute realistic garment hem Y offset from shoulder center matching short/regular/long cuts."""
+    hem_extension = _top_hem_extension_ratio(garment)
+    if hem_extension < 0.0:
+        return float(max(0.74 * torso_h, torso_h + hem_extension * sw))
+
+    y_hem = torso_h + (0.02 + hem_extension) * sw
+    if mask_y_bottom is not None and hem_extension == 0.0:
+        mask_reach = (mask_y_bottom - float(sh_center[1])) + 2.0
+        if (torso_h - 0.04 * sw) <= mask_reach <= (torso_h + 0.05 * sw):
+            y_hem = 0.5 * y_hem + 0.5 * mask_reach
+    return float(y_hem)
 
 
 @dataclass
@@ -580,31 +675,22 @@ class GarmentAligner:
             vr_pfx = "right" if mp_left_is_viewer_left else "left"
 
             # 1. Tailored full-shoulder torso mesh (covers collar + both shoulders cleanly in one piece!)
-            hem_extension = _top_hem_extension_ratio(garment)
-            y_hem = torso_h + (0.05 + hem_extension) * sw
-            if mask_y_bottom is not None and hem_extension == 0.0:
-                mask_reach = (mask_y_bottom - float(sh_center[1])) + 2.0
-                # Allow longer hems on static photos when user wears a long tunic/shirt underneath
-                if (torso_h - 0.04 * sw) <= mask_reach <= (torso_h + 0.22 * sw):
-                    y_hem = max(y_hem, mask_reach)
+            if ctype == "Dresses":
+                y_hem = _compute_dress_length_px(garment, torso_h, sw, sh_center, kp, cfg)
+            else:
+                y_hem = _compute_top_hem_offset(garment, torso_h, sw, sh_center, mask_y_bottom=mask_y_bottom)
 
-            y_collar_top = -0.30 * sw
-            if mask_y_top is not None:
-                cand_top = mask_y_top - float(sh_center[1])
-                if -0.36 * sw <= cand_top <= -0.16 * sw:
-                    y_collar_top = min(y_collar_top, cand_top)
-            if "nose" in kp:
-                nose_off = float(kp["nose"][1]) - float(sh_center[1])
-                y_collar_top = max(y_collar_top, nose_off + 0.42 * abs(nose_off))
+            y_collar_top = _compute_collar_top_offset(sh_center, sw, kp, mask_y_top=mask_y_top)
 
-            span = max(torso_h, y_hem - y_collar_top)
-            torso_w = max(sw * 1.16, hw * 1.36)
-            sh_cap_w = max(sw * 1.34, torso_w * 1.10)
+            span = max(0.74 * torso_h, y_hem - y_collar_top)
+            torso_w = max(sw * 1.10, hw * 1.26)
+            sh_cap_w = max(sw * 1.28, torso_w * 1.06)
+            hem_w = torso_w * (1.16 if ctype == "Dresses" else 0.98)
             t_rows = [
                 (y_collar_top + 0.14 * span, 0.5 * sh_cap_w),
-                (y_collar_top + 0.38 * span, 0.5 * torso_w * 1.02),
-                (y_collar_top + 0.70 * span, 0.5 * torso_w * 0.98),
-                (y_collar_top + 0.96 * span, 0.5 * torso_w * 0.98),
+                (y_collar_top + 0.38 * span, 0.5 * torso_w * 1.00),
+                (y_collar_top + 0.70 * span, 0.5 * torso_w * 0.97),
+                (y_collar_top + 0.96 * span, 0.5 * hem_w),
             ]
             torso_dst_list: list[np.ndarray] = []
             for y_off, half_w in t_rows:
@@ -844,20 +930,22 @@ class GarmentAligner:
             ]
             origin = hip_center
         elif ctype == "Dresses":
-            torso_fit_w = sw * 1.24
-            g_waist_ref = max(8.0, g_row_widths[2])
-            ratios = [float(np.clip(gw / g_waist_ref, 0.75, 1.65)) for gw in g_row_widths]
-            dress_len = torso_h * (1.0 + cfg.dress_hem_drop_ratio)
-            if "left_knee" in kp and "right_knee" in kp:
-                knee_y = 0.5 * (kp["left_knee"][1] + kp["right_knee"][1])
-                cand_len = (knee_y - sh_center[1]) * 1.18
-                if cand_len > torso_h * 1.2:
-                    dress_len = cand_len
+            y_collar_top = _compute_collar_top_offset(sh_center, sw, kp, mask_y_top=mask_y_top)
+            dress_len = _compute_dress_length_px(garment, torso_h, sw, sh_center, kp, cfg)
+            span = max(torso_h * 1.25, dress_len - y_collar_top)
+
+            waist_base = max(sw * 1.08, hw * 1.26)
+            g_upper_ref = max(8.0, max(g_row_widths[0], 0.72 * g_row_widths[1]))
+            g_mid_ref = max(8.0, g_row_widths[2])
+            w_sh = float(np.clip(sw * 1.28, sw * 1.22, sw * 1.38))
+            w_chest = float(np.clip(sw * 1.26 * (g_row_widths[1] / g_upper_ref), sw * 1.18, sw * 1.48))
+            w_waist = float(np.clip(waist_base * (g_row_widths[2] / g_mid_ref), sw * 1.08, sw * 1.44))
+            w_hem = float(np.clip(w_waist * (g_row_widths[3] / g_mid_ref), sw * 1.10, hw * 1.65))
             rows = [
-                (-0.08 * sw, 0.5 * torso_fit_w * ratios[0]),
-                (0.28 * torso_h, 0.5 * torso_fit_w * ratios[1]),
-                (0.84 * torso_h, 0.5 * torso_fit_w * ratios[2]),
-                (dress_len, 0.5 * torso_fit_w * ratios[3]),
+                (y_collar_top + 0.10 * span, 0.5 * w_sh),
+                (y_collar_top + 0.28 * span, 0.5 * w_chest),
+                (y_collar_top + 0.52 * span, 0.5 * w_waist),
+                (y_collar_top + 0.95 * span, 0.5 * w_hem),
             ]
             origin = sh_center
         else:
@@ -865,73 +953,44 @@ class GarmentAligner:
             # Distinguish long-sleeve garments (sleeves extend down through rows 2-3, so row2 >= 0.92*row0)
             # from short-sleeve garments (row2 is waist-only, narrower than shoulder-sleeve row0).
             is_long_sleeve = g_row_widths[2] >= 0.92 * g_row_widths[0]
+            torso_base = max(sw * 1.08, hw * 1.24)
 
             if is_long_sleeve:
-                # Tailored 1:1 silhouette fit calibrated to real body proportions (shoulders ~1.24*sw)
-                # with snug forearm/wrist tracking so the top looks fitted, never baggy or over-wide.
-                g_sh_ref = max(8.0, g_row_widths[0])
-                scale_x = (sw * 1.24) / g_sh_ref
-                w_sh = g_row_widths[0] * scale_x
-                w_chest = g_row_widths[1] * scale_x
-                w_waist = g_row_widths[2] * scale_x
-                w_hem = g_row_widths[3] * scale_x
+                # Tailored long-sleeve silhouette anchored to shoulders & body width (never ballooning out waist)
+                g_upper_ref = max(8.0, max(g_row_widths[0], 0.72 * g_row_widths[1]))
+                w_sh = float(np.clip(sw * 1.28 * (g_row_widths[0] / g_upper_ref), sw * 1.22, sw * 1.38))
+                w_chest = float(np.clip(sw * 1.26 * (g_row_widths[1] / g_upper_ref), sw * 1.18, sw * 1.48))
+                w_waist = float(np.clip(torso_base * (g_row_widths[2] / g_upper_ref), sw * 1.06, sw * 1.42))
+                w_hem = float(np.clip(torso_base * (g_row_widths[3] / g_upper_ref), sw * 1.06, sw * 1.46))
 
                 if "left_elbow" in kp and "right_elbow" in kp:
                     el_l, el_r = _order_left_right(kp["left_elbow"], kp["right_elbow"])
                     elbow_span = float(math.hypot(el_r[0] - el_l[0], el_r[1] - el_l[1]))
-                    target_mid = float(np.clip(elbow_span * 1.14, sw * 1.28, sw * 1.78))
-                    w_chest = float(np.clip(w_chest, target_mid * 0.86, target_mid * 1.04))
-                    w_waist = float(np.clip(w_waist, target_mid * 0.94, target_mid * 1.06))
+                    w_chest = min(w_chest, float(np.clip(elbow_span * 1.04, sw * 1.26, sw * 1.52)))
                 if "left_wrist" in kp and "right_wrist" in kp:
                     wr_l, wr_r = _order_left_right(kp["left_wrist"], kp["right_wrist"])
                     wrist_span = float(math.hypot(wr_r[0] - wr_l[0], wr_r[1] - wr_l[1]))
-                    target_bot = float(np.clip(wrist_span * 1.12, sw * 1.26, sw * 1.76))
-                    w_hem = float(np.clip(w_hem, target_bot * 0.94, target_bot * 1.04))
+                    w_hem = min(w_hem, float(np.clip(wrist_span * 1.05, sw * 1.20, sw * 1.50)))
             else:
-                # Short-sleeve polo / t-shirt: anchor torso width strictly to skeleton (never flaring waist)
+                # Short-sleeve polo / t-shirt: tailored waist/hem core width + natural upper-arm sleeve coverage!
                 g_waist_ref = max(8.0, 0.5 * (g_row_widths[2] + g_row_widths[3]))
-                row_ratios = [float(np.clip(gw / g_waist_ref, 0.78, 1.58)) for gw in g_row_widths]
-                torso_fit_w = max(sw * 1.26, hw * 1.44)
                 hip_taper = float(np.clip((hw / max(sw, 1.0)) / 0.76, 0.94, 1.06))
-                w_sh = torso_fit_w * max(row_ratios[0], 1.10)
-                w_chest = torso_fit_w * row_ratios[1]
-                w_waist = torso_fit_w * row_ratios[2] * hip_taper
-                w_hem = torso_fit_w * row_ratios[3] * hip_taper
+                w_sh = float(np.clip(torso_base * (g_row_widths[0] / g_waist_ref), sw * 1.30, sw * 1.50))
+                w_chest = float(np.clip(torso_base * (g_row_widths[1] / g_waist_ref), sw * 1.26, sw * 1.54))
+                w_waist = torso_base * float(np.clip(g_row_widths[2] / g_waist_ref, 0.92, 1.08)) * hip_taper
+                w_hem = torso_base * float(np.clip(g_row_widths[3] / g_waist_ref, 0.94, 1.10)) * hip_taper
 
-            # 2. Vertical fit: collarbone neckline -> true hip/belt hem (never stretching over trousers)
-            hem_extension = _top_hem_extension_ratio(garment)
-            y_hem = torso_h + (0.02 + hem_extension) * sw
-            if mask_y_bottom is not None and hem_extension == 0.0:
-                mask_reach = (mask_y_bottom - float(sh_center[1])) + 2.0
-                # Clamp mask hem strictly around the real hip/belt line
-                min_hem = torso_h - 0.05 * sw
-                max_hem = torso_h + 0.10 * sw
-                if min_hem <= mask_reach <= max_hem:
-                    y_hem = 0.5 * y_hem + 0.5 * mask_reach
+            # 2. Vertical fit: collarbone neckline -> authentic cut hem (cropped / regular / longline)
+            y_hem = _compute_top_hem_offset(garment, torso_h, sw, sh_center, mask_y_bottom=mask_y_bottom)
+            y_collar_top = _compute_collar_top_offset(sh_center, sw, kp, mask_y_top=mask_y_top)
 
-            # Sit top of collar cleanly right at the base of neck (covers existing collar/shoulder seam)
-            y_collar_top = -0.31 * sw
-            if mask_y_top is not None:
-                cand_top = (mask_y_top - float(sh_center[1]))
-                if -0.36 * sw <= cand_top <= -0.16 * sw:
-                    y_collar_top = min(y_collar_top, cand_top)
-            if "nose" in kp:
-                nose_off = float(kp["nose"][1]) - float(sh_center[1])
-                # Keep collar cleanly below chin (~38% down from nose to shoulder center = neck base)
-                chin_safe_top = nose_off + 0.38 * abs(nose_off)
-                y_collar_top = max(y_collar_top, chin_safe_top)
-
-            span = max(torso_h, y_hem - y_collar_top)
-            # Match garment control-point vertical fractions exactly (14%, 38%, 70%, 96%)
-            y_sh = y_collar_top + 0.14 * span
-            y_chest = y_collar_top + 0.38 * span
-            y_waist = y_collar_top + 0.70 * span
-            y_hem_row = y_collar_top + 0.96 * span
+            span = max(0.74 * torso_h, y_hem - y_collar_top)
+            # Match garment control-point vertical fractions (14%, 38%, 70%, 96%)
             rows = [
-                (y_sh, 0.5 * w_sh),
-                (y_chest, 0.5 * w_chest),
-                (y_waist, 0.5 * w_waist),
-                (y_hem_row, 0.5 * w_hem),
+                (y_collar_top + 0.14 * span, 0.5 * w_sh),
+                (y_collar_top + 0.38 * span, 0.5 * w_chest),
+                (y_collar_top + 0.70 * span, 0.5 * w_waist),
+                (y_collar_top + 0.96 * span, 0.5 * w_hem),
             ]
             origin = sh_center
 

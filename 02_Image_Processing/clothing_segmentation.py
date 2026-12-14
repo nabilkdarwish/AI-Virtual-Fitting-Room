@@ -137,13 +137,13 @@ def _analyze_garment_structure(
     search_y0 = c_min + int(0.28 * cloth_h)
     search_y1 = c_min + int(0.68 * cloth_h)
     if has_hip_pose:
-        # Anchor waist split tightly around Youssef's real hip landmarks so hoodie hems aren't cut short
-        # across the belly AND upper masks don't spill down over trousers on half-body webcam frames.
-        search_y0 = max(c_min + int(0.28 * cloth_h), waist_hint_y - int(0.08 * cloth_h))
-        search_y1 = min(c_max - 4, waist_hint_y + int(0.14 * cloth_h))
+        # Anchor waist split around Youssef's real hip landmarks while allowing untucked/longer
+        # shirt hems below hip_y on half-body webcam framing so trousers never climb onto shirts.
+        search_y0 = max(c_min + int(0.32 * cloth_h), waist_hint_y - int(0.05 * cloth_h))
+        search_y1 = min(c_max - 4, waist_hint_y + int(0.30 * cloth_h))
         if search_y1 <= search_y0:
-            search_y0 = max(c_min + int(0.25 * cloth_h), min(waist_hint_y - 8, c_max - 12))
-            search_y1 = min(c_max - 2, max(search_y0 + 4, waist_hint_y + 12))
+            search_y0 = max(c_min + int(0.28 * cloth_h), min(waist_hint_y - 6, c_max - 12))
+            search_y1 = min(c_max - 2, max(search_y0 + 4, waist_hint_y + 16))
 
     best_y = int(np.clip(waist_hint_y, search_y0, max(search_y0 + 1, search_y1)))
     best_score = -1.0

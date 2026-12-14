@@ -43,6 +43,7 @@ class GarmentItem:
     is_hd: bool = False
     dataset_source: str = ""
     sub_category: str = ""
+    crop_bottom_ratio: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -56,6 +57,7 @@ class GarmentItem:
             "is_hd": self.is_hd,
             "dataset_source": self.dataset_source,
             "sub_category": self.sub_category,
+            "crop_bottom_ratio": self.crop_bottom_ratio,
         }
 
 
@@ -149,103 +151,180 @@ def normalize_clothing_type(clothing_type: str | None, article_type: str = "") -
     return "Tops" if raw == "" else "Other"
 
 
-def _isolate_rgb_background_to_rgba(rgb: np.ndarray) -> np.ndarray:
-    """Convert an RGB flat-lay garment image without alpha into clean RGBA via border flood + GrabCut."""
+def _defringe_rgba_edges(rgba: np.ndarray, alpha_hi: int = 230, radius: int = 2) -> np.ndarray:
+    """Propagate solid interior garment RGB outward over translucent fringe pixels (zero white/beige halo)."""
+    alpha = rgba[:, :, 3]
+    valid = alpha >= alpha_hi
+    if not np.any(valid) or np.all(valid):
+        return rgba
+    out = rgba.copy()
+    mask_u8 = valid.astype(np.uint8)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    for _ in range(max(1, radius)):
+        dil = cv2.dilate(mask_u8, kernel, iterations=1)
+        ring = (dil > 0) & (mask_u8 == 0)
+        if not np.any(ring):
+            break
+        weighted = out[:, :, :3].astype(np.float32) * mask_u8[:, :, None]
+        sum_rgb = cv2.boxFilter(weighted, ddepth=cv2.CV_32F, ksize=(3, 3), normalize=False)
+        cnt = cv2.boxFilter(mask_u8.astype(np.float32), ddepth=cv2.CV_32F, ksize=(3, 3), normalize=False)
+        filled = np.clip(sum_rgb / np.maximum(cnt, 1.0)[:, :, None], 0.0, 255.0).astype(np.uint8)
+        out[:, :, :3][ring] = filled[ring]
+        mask_u8 = dil
+    return out
+
+
+def _corner_bilinear_bg_lab(lab: np.ndarray) -> tuple[np.ndarray, float, float]:
+    """Build smooth 2D bilinear wall-gradient prediction from the 4 corner patches."""
+    h, w = lab.shape[:2]
+    ck = max(3, min(h, w) // 14)
+    tl = np.median(lab[:ck, :ck].reshape(-1, 3), axis=0)
+    tr = np.median(lab[:ck, -ck:].reshape(-1, 3), axis=0)
+    bl = np.median(lab[-ck:, :ck].reshape(-1, 3), axis=0)
+    br = np.median(lab[-ck:, -ck:].reshape(-1, 3), axis=0)
+
+    ys = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None, None]
+    xs = np.linspace(0.0, 1.0, w, dtype=np.float32)[None, :, None]
+    top_edge = tl[None, None, :] * (1.0 - xs) + tr[None, None, :] * xs
+    bot_edge = bl[None, None, :] * (1.0 - xs) + br[None, None, :] * xs
+    bg_surf = top_edge * (1.0 - ys) + bot_edge * ys
+
+    corners = np.stack([tl, tr, bl, br], axis=0)
+    corner_l = float(np.median(corners[:, 0]))
+    corner_chroma = float(np.median(np.hypot(corners[:, 1] - 128.0, corners[:, 2] - 128.0)))
+    return bg_surf.astype(np.float32), corner_l, corner_chroma
+
+
+def _isolate_rgb_background_to_rgba(rgb: np.ndarray, clothing_type: str = "Tops") -> np.ndarray:
+    """Convert any RGB studio/flat-lay garment photo into clean halo-free RGBA using gradient wall + GrabCut."""
     h, w = rgb.shape[:2]
-    lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
-
-    border = max(2, min(h, w) // 25)
-    border_pix = np.concatenate(
-        [
-            lab[:border, :, :].reshape(-1, 3),
-            lab[-border:, :, :].reshape(-1, 3),
-            lab[:, :border, :].reshape(-1, 3),
-            lab[:, -border:, :].reshape(-1, 3),
-        ],
-        axis=0,
-    )
-    bg_median = np.median(border_pix, axis=0)
-    dist = np.linalg.norm(lab - bg_median, axis=2)
-
-    # Border-connected background region (also strips faint studio cast drop shadows on white backdrops)
-    bg_is_white_studio = float(bg_median[0]) > 195.0 and float(
-        np.hypot(bg_median[1] - 128.0, bg_median[2] - 128.0)
-    ) < 10.0
-    center_crop = lab[h // 4 : (3 * h) // 4, w // 4 : (3 * w) // 4]
-    center_l = float(np.median(center_crop[:, :, 0]))
-    center_chroma = float(
-        np.percentile(np.hypot(center_crop[:, :, 1] - 128.0, center_crop[:, :, 2] - 128.0), 75)
-    )
-
-    if bg_is_white_studio and abs(float(bg_median[0]) - center_l) < 16.0 and center_chroma < 10.0:
-        # White/light garment on white studio backdrop: combine tight border threshold + Canny contour + GrabCut
-        gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
-        edges = cv2.Canny(cv2.GaussianBlur(gray, (5, 5), 0), 14, 42)
-        edges = cv2.dilate(edges, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)), iterations=2)
-        tight_bg = (dist < 8.0) & (edges == 0)
-        _, labels = cv2.connectedComponents(tight_bg.astype(np.uint8), connectivity=4)
-        border_labels = (
-            set(np.unique(labels[0, :]))
-            | set(np.unique(labels[-1, :]))
-            | set(np.unique(labels[:, 0]))
-            | set(np.unique(labels[:, -1]))
-        )
-        border_labels.discard(0)
-        fg_mask = np.where(np.isin(labels, list(border_labels)), 0, 255).astype(np.uint8)
-        fg_mask = cv2.morphologyEx(
-            fg_mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
-        )
+    # Work at capped size (max 280px) so GrabCut runs in ~7 ms cleanly regardless of HD input resolution
+    max_side = max(h, w)
+    if max_side > 280:
+        s = 280.0 / float(max_side)
+        sw, sh = max(24, int(round(w * s))), max(24, int(round(h * s)))
+        rgb_s = cv2.resize(rgb, (sw, sh), interpolation=cv2.INTER_AREA)
     else:
-        if bg_is_white_studio:
-            chroma = np.hypot(lab[:, :, 1] - 128.0, lab[:, :, 2] - 128.0)
-            if center_chroma > 14.0:
-                bg_seed = (
-                    (dist < 22.0)
-                    | (
-                        (chroma < 8.0)
-                        & (lab[:, :, 0] > 95.0)
-                        & (lab[:, :, 0] <= float(bg_median[0]) + 4.0)
-                    )
-                ).astype(np.uint8)
-            else:
-                bg_seed = (dist < 18.0).astype(np.uint8)
-        else:
-            bg_seed = (dist < 18.0).astype(np.uint8)
+        sw, sh = w, h
+        rgb_s = rgb.copy()
 
-        _, labels = cv2.connectedComponents(bg_seed, connectivity=4)
-        border_labels = (
-            set(np.unique(labels[0, :]))
-            | set(np.unique(labels[-1, :]))
-            | set(np.unique(labels[:, 0]))
-            | set(np.unique(labels[:, -1]))
+    lab_s = cv2.cvtColor(rgb_s, cv2.COLOR_RGB2LAB).astype(np.float32)
+    gray_s = cv2.cvtColor(rgb_s, cv2.COLOR_RGB2GRAY)
+    blur_s = cv2.GaussianBlur(gray_s.astype(np.float32), (5, 5), 0.0)
+    local_std = cv2.GaussianBlur(np.abs(gray_s.astype(np.float32) - blur_s), (5, 5), 0.0)
+
+    bg_surf, corner_l, corner_chroma = _corner_bilinear_bg_lab(lab_s)
+    surf_dist = np.linalg.norm(lab_s - bg_surf, axis=2)
+
+    b = max(2, min(sh, sw) // 25)
+    top_m = np.median(lab_s[:b, :, :].reshape(-1, 3), axis=0)
+    bot_m = np.median(lab_s[-b:, :, :].reshape(-1, 3), axis=0)
+    left_m = np.median(lab_s[:, :b, :].reshape(-1, 3), axis=0)
+    right_m = np.median(lab_s[:, -b:, :].reshape(-1, 3), axis=0)
+    edge_dist = np.minimum(
+        np.minimum(np.linalg.norm(lab_s - top_m, axis=2), np.linalg.norm(lab_s - bot_m, axis=2)),
+        np.minimum(np.linalg.norm(lab_s - left_m, axis=2), np.linalg.norm(lab_s - right_m, axis=2)),
+    )
+    dist_min = np.minimum(surf_dist, edge_dist)
+    chroma = np.hypot(lab_s[:, :, 1] - 128.0, lab_s[:, :, 2] - 128.0)
+
+    c_surf = surf_dist[sh // 4 : (3 * sh) // 4, sw // 4 : (3 * sw) // 4]
+    c_chroma = chroma[sh // 4 : (3 * sh) // 4, sw // 4 : (3 * sw) // 4]
+    is_white_bg = corner_l > 195.0 and corner_chroma < 12.0
+    is_white_on_white = is_white_bg and float(np.percentile(c_surf, 70)) < 15.0 and float(np.percentile(c_chroma, 75)) < 11.0
+
+    # Seed border-connected wall pixels safely using smooth 2D wall prediction (strips beige/grey gradients!)
+    if is_white_on_white:
+        edges = cv2.Canny(cv2.GaussianBlur(gray_s, (5, 5), 0), 8, 26)
+        edges = cv2.dilate(edges, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)), iterations=1)
+        flat_wall = (dist_min < 2.6) & (local_std < 1.2) & (edges == 0)
+    else:
+        flat_wall = (
+            (dist_min < 15.0)
+            | ((surf_dist < 28.0) & (chroma < 14.0) & (local_std < 3.6))
+            | ((edge_dist < 22.0) & (chroma < 12.0) & (local_std < 3.0))
         )
-        border_labels.discard(0)
-        fg_mask = np.where(np.isin(labels, list(border_labels)), 0, 255).astype(np.uint8)
 
-    # Refine with elliptical morphology, keep largest component, and fill interior fabric holes
+    _, cc_labels = cv2.connectedComponents(flat_wall.astype(np.uint8), connectivity=4)
+    # Bottoms cuffs often reach bottom edge: seed border-BG from top/left/right + bottom wall gap
+    border_lbls = (
+        set(np.unique(cc_labels[0, :]))
+        | set(np.unique(cc_labels[-1, :]))
+        | set(np.unique(cc_labels[:, 0]))
+        | set(np.unique(cc_labels[:, -1]))
+    )
+    border_lbls.discard(0)
+    bg_flood = np.isin(cc_labels, list(border_lbls))
+
+    # Build GrabCut trimap
+    gc_mask = np.full((sh, sw), cv2.GC_PR_FGD if is_white_on_white else cv2.GC_PR_BGD, dtype=np.uint8)
+    rim = np.zeros((sh, sw), dtype=bool)
+    rim[:2, :] = True
+    rim[:, :2] = True
+    rim[:, -2:] = True
+    if clothing_type != "Bottoms":
+        rim[-2:, :] = True
+    gc_mask[rim & (dist_min < (3.5 if is_white_on_white else 14.0))] = cv2.GC_BGD
+    gc_mask[bg_flood] = cv2.GC_BGD
+
+    # Protect center garment interior seeds so patterned/light tops never lose fabric
+    if is_white_on_white:
+        gc_mask[(~bg_flood) & ((local_std > 1.8) | (dist_min > 4.5))] = cv2.GC_FGD
+    else:
+        strong_fg = (~bg_flood) & ((surf_dist > 28.0) | (chroma > 16.0))
+        gc_mask[(~bg_flood) & (surf_dist > 14.0)] = cv2.GC_PR_FGD
+        gc_mask[strong_fg] = cv2.GC_FGD
+
+    # For pure white-on-white items, clean border flood-fill + morphology preserves crisp contours best
+    if is_white_on_white:
+        fg_s = np.where(~bg_flood, 255, 0).astype(np.uint8)
+    elif np.any(gc_mask == cv2.GC_BGD) and np.any((gc_mask == cv2.GC_FGD) | (gc_mask == cv2.GC_PR_FGD)):
+        bgd_model = np.zeros((1, 65), dtype=np.float64)
+        fgd_model = np.zeros((1, 65), dtype=np.float64)
+        bgr_s = cv2.cvtColor(rgb_s, cv2.COLOR_RGB2BGR)
+        try:
+            cv2.grabCut(bgr_s, gc_mask, None, bgd_model, fgd_model, 4, cv2.GC_INIT_WITH_MASK)
+            fg_s = np.where((gc_mask == cv2.GC_FGD) | (gc_mask == cv2.GC_PR_FGD), 255, 0).astype(np.uint8)
+        except cv2.error:
+            fg_s = np.where(~bg_flood, 255, 0).astype(np.uint8)
+    else:
+        fg_s = np.where(~bg_flood, 255, 0).astype(np.uint8)
+
+    # Smooth morphology + keep single largest garment component
     k_small = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
-    fg_mask = cv2.morphologyEx(fg_mask, cv2.MORPH_OPEN, k_small)
-    fg_mask = cv2.morphologyEx(fg_mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+    fg_s = cv2.morphologyEx(fg_s, cv2.MORPH_OPEN, k_small)
+    fg_s = cv2.morphologyEx(fg_s, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+    # Strip any lingering neutral low-chroma border pixels connected outside the garment
+    fg_s[bg_flood & (dist_min < 12.0)] = 0
 
-    num_c, c_labels, stats, _ = cv2.connectedComponentsWithStats(fg_mask, connectivity=8)
+    num_c, c_labels, stats, _ = cv2.connectedComponentsWithStats(fg_s, connectivity=8)
     if num_c > 1:
         largest = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
-        fg_mask = np.where(c_labels == largest, 255, 0).astype(np.uint8)
+        fg_s = np.where(c_labels == largest, 255, 0).astype(np.uint8)
 
-    # Fill interior holes completely enclosed inside the garment silhouette (e.g. white prints/buttons)
-    contours, _ = cv2.findContours(fg_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    if contours:
-        filled = np.zeros_like(fg_mask)
-        cv2.drawContours(filled, contours, -1, 255, thickness=cv2.FILLED)
-        fg_mask = filled
+    # Fill ONLY tiny interior holes (buttons/prints/logos <= 1.2% area) — NEVER enclose trouser leg gaps!
+    fg_area = max(1, int(np.count_nonzero(fg_s)))
+    inv_fg = cv2.bitwise_not(fg_s)
+    num_h, h_labels, h_stats, _ = cv2.connectedComponentsWithStats(inv_fg, connectivity=8)
+    for idx in range(1, num_h):
+        hx, hy, hbw, hbh, h_area = h_stats[idx]
+        touches_border = hx == 0 or hy == 0 or (hx + hbw) >= sw or (hy + hbh) >= sh
+        if not touches_border and h_area <= max(16, int(0.012 * fg_area)):
+            fg_s[h_labels == idx] = 255
 
-    # Fallback if nearly empty (e.g., garment fills entire frame)
+    # Upscale clean binary mask back to original (h, w) resolution
+    if (sh, sw) != (h, w):
+        fg_mask = cv2.resize(fg_s, (w, h), interpolation=cv2.INTER_LINEAR)
+        fg_mask = (fg_mask >= 128).astype(np.uint8) * 255
+    else:
+        fg_mask = fg_s
+
     if float(np.count_nonzero(fg_mask)) / float(fg_mask.size) < 0.03:
         fg_mask = np.full((h, w), 255, dtype=np.uint8)
 
-    # Subtle 1px edge feathering to prevent jagged borders
-    alpha = cv2.GaussianBlur(fg_mask, (3, 3), 0.6)
-    return np.dstack([rgb, alpha]).astype(np.uint8)
+    alpha = cv2.GaussianBlur(fg_mask, (3, 3), 0.55)
+    rgba = np.dstack([rgb, alpha]).astype(np.uint8)
+    return _defringe_rgba_edges(rgba, alpha_hi=230, radius=2)
 
 
 def _crop_to_foreground(
@@ -343,9 +422,19 @@ def extract_garment_anchors(
     pts: list[tuple[float, float]] = []
     labels: list[str] = []
 
+    raw_rows: list[tuple[str, float, float, float]] = []
     for row_name, y_frac in row_specs:
         lx, rx, y = _row_span(alpha_bin, y_frac, x0, x1)
+        raw_rows.append((row_name, lx, rx, y))
+
+    # Keep the center backbone aligned cleanly if one sleeve protrudes more than the other
+    all_cxs = [0.5 * (lx + rx) for _, lx, rx, _ in raw_rows]
+    med_cx = float(np.median(all_cxs)) if all_cxs else 0.5 * (x0 + x1)
+
+    for row_name, lx, rx, y in raw_rows:
         cx = 0.5 * (lx + rx)
+        if clothing_type != "Bottoms" and abs(cx - med_cx) > 0.08 * max(1.0, x1 - x0):
+            cx = float(np.clip(med_cx, lx + 0.15 * max(1.0, rx - lx), rx - 0.15 * max(1.0, rx - lx)))
         for col_name, x_val in (("left", lx), ("center", cx), ("right", rx)):
             lbl = f"{row_name}_{col_name}"
             anchors[lbl] = (x_val, y)
@@ -396,10 +485,9 @@ def extract_garment_parts(
     cx = 0.5 * (x0 + x1)
     min_run = max(5, int(0.04 * gw))
 
-    # --- CASE A: Bottoms (Pants / Jeans / Trousers) -> pelvis + left_leg + right_leg ---
+    # --- CASE A: Bottoms (Pants / Jeans / Trousers / Shorts) -> pelvis + left_leg + right_leg ---
     if clothing_type == "Bottoms":
         crotch_y_px: int | None = None
-        crotch_x_val = cx
         leg_rows: list[tuple[int, tuple[int, int], tuple[int, int]]] = []
 
         y_scan_start = int(round(y0 + 0.20 * gh))
@@ -407,21 +495,36 @@ def extract_garment_parts(
         for yi in range(y_scan_start, min(h, y_scan_end), 2):
             runs = _find_horizontal_runs(alpha_bin[yi], min_len=min_run)
             if len(runs) >= 2:
-                # Pick the two outermost runs (left leg, right leg)
                 l_run, r_run = runs[0], runs[-1]
                 if l_run[1] < r_run[0]:
                     if crotch_y_px is None:
                         crotch_y_px = yi
-                        crotch_x_val = 0.5 * (l_run[1] + r_run[0])
                     leg_rows.append((yi, l_run, r_run))
 
-        if crotch_y_px is None or len(leg_rows) < 6:
-            return {}
-
-        # Refine crotch_x from upper leg gap
-        upper_gaps = [0.5 * (lr[1] + rr[0]) for _, lr, rr in leg_rows[: min(8, len(leg_rows))]]
-        crotch_x = float(np.median(upper_gaps))
-        crotch_y = float(crotch_y_px)
+        if crotch_y_px is not None and len(leg_rows) >= 6:
+            upper_gaps = [0.5 * (lr[1] + rr[0]) for _, lr, rr in leg_rows[: min(8, len(leg_rows))]]
+            crotch_x = float(np.median(upper_gaps))
+            crotch_y = float(crotch_y_px)
+        else:
+            # Fallback for narrow-gap / touching-leg catalog pants: split cleanly along the midline seam!
+            crotch_y = float(y0 + 0.34 * gh)
+            y_lo = int(np.clip(round(crotch_y), 0, h - 1))
+            y_hi = int(np.clip(round(y0 + 0.95 * gh), y_lo + 4, h))
+            x_mid_lo = int(np.clip(round(cx - 0.10 * gw), 0, w - 1))
+            x_mid_hi = int(np.clip(round(cx + 0.10 * gw), x_mid_lo + 1, w))
+            gray_band = cv2.cvtColor(rgba[y_lo:y_hi, x_mid_lo:x_mid_hi, :3], cv2.COLOR_RGB2GRAY)
+            col_scores = gray_band.mean(axis=0)
+            split_xi = x_mid_lo + int(np.argmin(col_scores))
+            crotch_x = float(split_xi)
+            leg_rows = []
+            for yi in range(y_lo, y_hi, 2):
+                xs_row = np.where(alpha_bin[yi])[0]
+                if len(xs_row) >= 6:
+                    lx_r, rx_r = int(xs_row.min()), int(xs_row.max())
+                    if lx_r + 3 < split_xi < rx_r - 3:
+                        leg_rows.append((yi, (lx_r, split_xi - 1), (split_xi + 1, rx_r)))
+            if len(leg_rows) < 6:
+                return {}
 
         def _leg_span_at(frac: float, side: str) -> tuple[float, float, float]:
             target_y = y0 + frac * gh
@@ -431,21 +534,21 @@ def extract_garment_parts(
                 return float(lr[0]), float(lr[1]), float(yi)  # outer, inner, y
             return float(rr[1]), float(rr[0]), float(yi)  # outer, inner, y
 
-        # Pelvis mask (top down to crotch + 12% overlap for zero inner-thigh gap)
+        # Pelvis mask (top down to crotch + 12% overlap) & Left/Right leg masks separated cleanly around crotch_x
         yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
         overlap_y = max(10.0, 0.11 * gh)
         pelvis_w = np.clip((crotch_y + overlap_y - yy) / max(6.0, 0.06 * gh), 0.0, 1.0)
 
-        # Left & Right leg masks (start smoothly above crotch so hips/inner thighs never crack)
         leg_top_fade = np.clip((yy - (crotch_y - overlap_y)) / max(6.0, 0.07 * gh), 0.0, 1.0)
-        left_side = np.clip((crotch_x + 6.0 - xx) / 5.0, 0.0, 1.0)
-        right_side = np.clip((xx - (crotch_x - 6.0)) / 5.0, 0.0, 1.0)
+        left_side = np.clip((crotch_x + 4.0 - xx) / 4.0, 0.0, 1.0)
+        right_side = np.clip((xx - (crotch_x - 4.0)) / 4.0, 0.0, 1.0)
         left_leg_w = leg_top_fade * left_side
         right_leg_w = leg_top_fade * right_side
 
-        # Pelvis 6-pt mesh: waist (3) + hip/crotch (3)
-        w_lx, w_rx, w_y = _row_span(alpha_bin.astype(np.uint8) * 255, 0.05, x0, x1)
-        h_lx, h_rx, _ = _row_span(alpha_bin.astype(np.uint8) * 255, max(0.24, (crotch_y - y0) / gh), x0, x1)
+        a_u8 = alpha_bin.astype(np.uint8) * 255
+        w_lx, w_rx, w_y = _row_span(a_u8, 0.05, x0, x1)
+        crotch_frac = float(np.clip((crotch_y - y0) / gh, 0.22, 0.55))
+        h_lx, h_rx, _ = _row_span(a_u8, crotch_frac, x0, x1)
         pelvis_pts = np.array(
             [
                 [w_lx, w_y],
@@ -458,7 +561,9 @@ def extract_garment_parts(
             dtype=np.float32,
         )
 
-        # Left & Right leg 6-pt bone meshes: upper thigh (2) -> knee (2) -> ankle hem (2)
+        # Anchor leg top just below crotch split where outer/inner sit on SOLID leg fabric (zero white inner-thigh sliver!)
+        thigh_frac = min(0.75, crotch_frac + 0.05)
+        knee_frac = min(0.84, crotch_frac + 0.50 * (0.96 - crotch_frac))
         parts: dict[str, GarmentPart] = {
             "pelvis": GarmentPart(
                 name="pelvis",
@@ -467,18 +572,14 @@ def extract_garment_parts(
                 z_order=1,
             )
         }
-        crotch_frac = (crotch_y - y0) / gh
-        knee_frac = min(0.80, crotch_frac + 0.50 * (0.96 - crotch_frac))
-        for side, w_mask, h_outer in (
-            ("left", left_leg_w, h_lx),
-            ("right", right_leg_w, h_rx),
-        ):
+        for side, w_mask in (("left", left_leg_w), ("right", right_leg_w)):
+            th_out, th_in, th_y = _leg_span_at(thigh_frac, side)
             kn_out, kn_in, kn_y = _leg_span_at(knee_frac, side)
             an_out, an_in, an_y = _leg_span_at(0.95, side)
             leg_pts = np.array(
                 [
-                    [h_outer, crotch_y],
-                    [crotch_x, crotch_y],
+                    [th_out, th_y],
+                    [th_in, th_y],
                     [kn_out, kn_y],
                     [kn_in, kn_y],
                     [an_out, an_y],
@@ -658,6 +759,7 @@ class GarmentLoader:
                         is_hd=bool(rec.get("is_hd", is_hd_default)),
                         dataset_source=str(rec.get("dataset_source", "")),
                         sub_category=str(rec.get("sub_category", "")),
+                        crop_bottom_ratio=float(rec["crop_bottom_ratio"]) if rec.get("crop_bottom_ratio") else None,
                     )
                 )
 
@@ -719,23 +821,39 @@ class GarmentLoader:
         if not isinstance(image, np.ndarray) or image.ndim != 3 or image.shape[2] not in (3, 4):
             raise ValueError(f"Expected (H, W, 3) RGB or (H, W, 4) RGBA array, got {getattr(image, 'shape', None)}.")
 
+        norm_type = normalize_clothing_type(clothing_type)
         arr = np.clip(image, 0, 255).astype(np.uint8) if image.dtype != np.uint8 else image
+
+        # Crop attached studio shoes when annotated (e.g. HDM006 / HDM011 trousers)
+        crop_r = metadata.get("crop_bottom_ratio") if metadata else None
+        if crop_r is not None and 0.5 < float(crop_r) < 0.99:
+            cut_h = max(16, int(round(arr.shape[0] * float(crop_r))))
+            arr = arr[:cut_h, :]
+
+        # Upscale small Fashion Product thumbnails cleanly BEFORE GrabCut so masks & seams stay sharp
+        ah, aw = arr.shape[:2]
+        if min(ah, aw) < 200:
+            up_scale = 200.0 / float(max(1, min(ah, aw)))
+            arr = cv2.resize(
+                arr,
+                (max(1, int(round(aw * up_scale))), max(1, int(round(ah * up_scale)))),
+                interpolation=cv2.INTER_CUBIC,
+            )
+
         if arr.shape[2] == 4:
-            # Check if alpha actually isolates foreground; otherwise run background removal
             alpha_ch = arr[:, :, 3]
             if int(alpha_ch.min()) >= 250:
-                rgba = _isolate_rgb_background_to_rgba(arr[:, :, :3])
+                rgba = _isolate_rgb_background_to_rgba(arr[:, :, :3], clothing_type=norm_type)
             else:
-                rgba = arr.copy()
+                rgba = _defringe_rgba_edges(arr.copy(), alpha_hi=230, radius=2)
         else:
-            rgba = _isolate_rgb_background_to_rgba(arr)
+            rgba = _isolate_rgb_background_to_rgba(arr, clothing_type=norm_type)
 
         cropped = _crop_to_foreground(
             rgba,
             alpha_threshold=self.config.alpha_threshold,
             pad_ratio=self.config.crop_padding_ratio,
         )
-        # Upscale very small thumbnails cleanly so downstream TPS / AI models receive usable resolution
         ch, cw = cropped.shape[:2]
         if min(ch, cw) < self.config.min_garment_dim:
             scale = float(self.config.min_garment_dim) / float(max(1, min(ch, cw)))
@@ -752,7 +870,6 @@ class GarmentLoader:
             np.uint8
         )
 
-        norm_type = normalize_clothing_type(clothing_type)
         anchors, ctrl_pts, ctrl_labels = extract_garment_anchors(
             alpha_mask,
             clothing_type=norm_type,

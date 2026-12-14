@@ -463,10 +463,12 @@ class TryOnRefinerVTONModel(BaseVTONModel):
         )
         shaded_warped = cv2.cvtColor(wp_lab.astype(np.uint8), cv2.COLOR_LAB2RGB).astype(np.float32)
 
-        # Keep sharp true-color cloth right up to the border (do NOT multiply by wa_full here —
-        # otherwise semi-transparent borders mix studio-white rendered_f and create a white halo!)
+        clothing_type = str(request.garment_metadata.get("clothing_type", "Tops") or "Tops")
+
+        # Keep sharp true-color cloth right up to the border (even crisper on narrow trouser legs)
+        min_fid = max(float(self.config.core_texture_fidelity), 0.90 if clothing_type == "Bottoms" else 0.0)
         fidelity_mask = np.clip(
-            np.maximum(comp_mask_full, self.config.core_texture_fidelity),
+            np.maximum(comp_mask_full, min_fid),
             0.0,
             1.0,
         )
@@ -489,8 +491,6 @@ class TryOnRefinerVTONModel(BaseVTONModel):
                 )
                 edit_zone = edit_zone * pe_exp
 
-        clothing_type = str(request.garment_metadata.get("clothing_type", "Tops") or "Tops")
-
         pr_u8 = _build_scoped_preserve_u8(
             request.preserve_mask,
             h,
@@ -505,25 +505,31 @@ class TryOnRefinerVTONModel(BaseVTONModel):
             pr_soft = cv2.GaussianBlur(pr_u8.astype(np.float32) / 255.0, (5, 5), 1.0)
             edit_zone = edit_zone * (1.0 - pr_soft)
 
-        # For Bottoms (pants/jeans), keep waistband cleanly below the shirt hem (bounded safely around hip_y)
-        if clothing_type == "Bottoms" and request.clothing_mask is not None:
-            cm_ys = np.where(request.clothing_mask >= 128)[0]
-            if len(cm_ys) >= 40:
-                waist_cut = max(0, int(np.percentile(cm_ys, 2)) - 4)
-                hip_c = request.torso_anchors.get("hip_center")
-                th_px = float(request.torso_anchors.get("torso_height_px", 0.0))
-                if hip_c is not None and th_px > 20.0:
-                    lo_b = int(round(float(hip_c[1]) - 0.22 * th_px))
-                    hi_b = int(round(float(hip_c[1]) + 0.26 * th_px))
-                    waist_cut = int(np.clip(waist_cut, max(0, lo_b), max(0, hi_b)))
-                if waist_cut > 4:
-                    fade = np.ones((h, 1), dtype=np.float32)
-                    fade[: max(0, waist_cut - 3), 0] = 0.0
-                    band_end = min(h, waist_cut + 3)
-                    band_start = max(0, waist_cut - 3)
-                    if band_end > band_start:
-                        fade[band_start:band_end, 0] = np.linspace(0.0, 1.0, band_end - band_start, dtype=np.float32)
-                    edit_zone = edit_zone * fade
+        # For Bottoms (pants/jeans), keep waistband cleanly below shirt hem & never climb onto stomach/chest
+        waist_cut = 0
+        if clothing_type == "Bottoms":
+            hip_c = request.torso_anchors.get("hip_center")
+            th_px = float(request.torso_anchors.get("torso_height_px", 0.0))
+            if hip_c is not None and th_px > 20.0:
+                waist_cut = max(0, int(round(float(hip_c[1]) - 0.05 * th_px)))
+            if request.clothing_mask is not None:
+                cm_ys = np.where(request.clothing_mask >= 128)[0]
+                if len(cm_ys) >= 40:
+                    cand_cut = max(0, int(np.percentile(cm_ys, 2)) - 2)
+                    if hip_c is not None and th_px > 20.0:
+                        lo_b = int(round(float(hip_c[1]) - 0.08 * th_px))
+                        hi_b = int(round(float(hip_c[1]) + 0.28 * th_px))
+                        waist_cut = int(np.clip(cand_cut, max(0, lo_b), max(0, hi_b)))
+                    else:
+                        waist_cut = cand_cut
+            if waist_cut > 4:
+                fade = np.ones((h, 1), dtype=np.float32)
+                fade[: max(0, waist_cut - 3), 0] = 0.0
+                band_end = min(h, waist_cut + 3)
+                band_start = max(0, waist_cut - 3)
+                if band_end > band_start:
+                    fade[band_start:band_end, 0] = np.linspace(0.0, 1.0, band_end - band_start, dtype=np.float32)
+                edit_zone = edit_zone * fade
 
         # Feather gently without ever expanding beyond the true garment alpha footprint (zero halo!)
         effective_alpha = np.minimum(
@@ -531,20 +537,26 @@ class TryOnRefinerVTONModel(BaseVTONModel):
             wa_full,
         ).astype(np.float32)
 
-        # Cleanly erase small protruding old-garment edges (e.g. baggy Dashiki wings / oversized collar tips)
-        # sticking out outside the new fitted garment without ever touching face, neck, or hands!
+        # Cleanly erase small protruding old-garment edges (e.g. baggy shirt wings OR wide old pant cuffs)
+        # sticking out outside the new fitted garment without ever touching face, neck, hands, or shoes!
         base_person = request.person_image
-        if clothing_type != "Bottoms" and request.clothing_mask is not None:
+        if request.clothing_mask is not None:
             cm_bin = request.clothing_mask >= 128
+            if clothing_type == "Bottoms" and waist_cut > 4:
+                cm_bin = cm_bin.copy()
+                cm_bin[: waist_cut + 4, :] = False
             cm_area = int(np.count_nonzero(cm_bin))
             if cm_area >= 400:
                 leftover = cm_bin & (effective_alpha < 0.15) & (pr_u8 == 0)
                 if request.preserve_mask is not None:
                     leftover = leftover & (request.preserve_mask < 128)
                 lo_area = int(np.count_nonzero(leftover))
-                if 20 <= lo_area <= int(0.32 * cm_area):
+                max_lo = int(0.35 * cm_area) if clothing_type == "Bottoms" else int(0.32 * cm_area)
+                if 20 <= lo_area <= max_lo:
                     lo_u8 = leftover.astype(np.uint8) * 255
                     lo_u8 = cv2.dilate(lo_u8, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+                    if clothing_type == "Bottoms" and waist_cut > 4:
+                        lo_u8[: waist_cut + 4, :] = 0
                     if request.preserve_mask is not None:
                         lo_u8[request.preserve_mask >= 128] = 0
                     lo_u8[effective_alpha >= 0.45] = 0
@@ -553,13 +565,19 @@ class TryOnRefinerVTONModel(BaseVTONModel):
                         py0, py1 = max(0, int(ys_l.min()) - 14), min(h, int(ys_l.max()) + 15)
                         px0, px1 = max(0, int(xs_l.min()) - 14), min(w, int(xs_l.max()) + 15)
                         base_person = request.person_image.copy()
+                        # Erase strictly from clean background (not adjacent old cloth) to avoid brown smear halos!
+                        inpaint_src = request.person_image.copy()
+                        clean_bg_m = (pe_f[py0:py1, px0:px1] < 0.35) & (~cm_bin[py0:py1, px0:px1])
+                        if np.count_nonzero(clean_bg_m) >= 30:
+                            bg_med = np.median(inpaint_src[py0:py1, px0:px1][clean_bg_m], axis=0).astype(np.uint8)
+                            hide_old = cm_bin[py0:py1, px0:px1] & (lo_u8[py0:py1, px0:px1] == 0)
+                            inpaint_src[py0:py1, px0:px1][hide_old] = bg_med
                         base_person[py0:py1, px0:px1] = cv2.inpaint(
-                            request.person_image[py0:py1, px0:px1],
+                            inpaint_src[py0:py1, px0:px1],
                             lo_u8[py0:py1, px0:px1],
                             inpaintRadius=5,
                             flags=cv2.INPAINT_TELEA,
                         )
-                        # Mark cleaned leftover strip inside effective_alpha so TryOnCompositor carries it to HD!
                         lo_soft = cv2.GaussianBlur(lo_u8.astype(np.float32) / 255.0, (5, 5), 1.0)
                         effective_alpha = np.maximum(effective_alpha, lo_soft * 0.92).astype(np.float32)
 

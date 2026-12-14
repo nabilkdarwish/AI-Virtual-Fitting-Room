@@ -660,11 +660,17 @@ class GarmentAligner:
                 if measured > 0.55 * torso_h:
                     leg_len = measured
 
-            # 1. Pelvis / Waistband (6 pts: waist 3 + crotch/hip 3)
-            w_waist = max(hw * 1.54, sw * 1.02)
-            w_pelvis = max(hw * 1.66, sw * 1.08)
-            waist_c = hip_center - 0.14 * torso_h * v_down
-            crotch_c = hip_center + 0.24 * leg_len * v_down
+            # 1. Pelvis / Waistband (6 pts: waist 3 + crotch/hip 3) aligned cleanly at real belt line
+            w_waist = max(hw * 1.56, sw * 1.04)
+            w_pelvis = max(hw * 1.72, sw * 1.12)
+            waist_y_off = -0.05 * torso_h
+            if mask_y_top is not None:
+                cand_w = mask_y_top - float(hip_center[1])
+                if -0.06 * torso_h <= cand_w <= 0.16 * torso_h:
+                    waist_y_off = cand_w - 2.0
+            waist_c = hip_center + waist_y_off * v_down
+            crotch_c = hip_center + 0.17 * leg_len * v_down
+            thigh_y_c = hip_center + 0.215 * leg_len * v_down
 
             pelvis_l = crotch_c - 0.5 * w_pelvis * u_right
             pelvis_r = crotch_c + 0.5 * w_pelvis * u_right
@@ -689,17 +695,18 @@ class GarmentAligner:
                 )
             ]
 
-            for viewer_side, pfx, hip_pt, pelvis_out, sign_out in (
-                ("left", vl_pfx, np.array(hip_l, dtype=np.float32), pelvis_l, -1.0),
-                ("right", vr_pfx, np.array(hip_r, dtype=np.float32), pelvis_r, 1.0),
+            for viewer_side, pfx, hip_pt, sign_out in (
+                ("left", vl_pfx, np.array(hip_l, dtype=np.float32), -1.0),
+                ("right", vr_pfx, np.array(hip_r, dtype=np.float32), 1.0),
             ):
                 part = garment.parts[f"{viewer_side}_leg"]
                 kn_raw = kp.get(f"{pfx}_knee")
                 an_raw = kp.get(f"{pfx}_ankle")
 
-                # Slight 5% inward overlap across crotch midline eliminates any inner-thigh gap
-                crotch_in = crotch_c - (sign_out * 0.05 * hw) * u_right
-                thigh_center = 0.5 * (pelvis_out + crotch_in)
+                # Upper thigh quad spans cleanly from outer thigh edge to 6% across crotch midline (zero inner-thigh gap!)
+                thigh_out = thigh_y_c + (sign_out * 0.5 * w_pelvis) * u_right
+                thigh_in = thigh_y_c - (sign_out * 0.06 * hw) * u_right
+                thigh_center = 0.5 * (thigh_out + thigh_in)
                 if kn_raw is not None:
                     kn_pt = np.array(kn_raw, dtype=np.float32)
                 else:
@@ -719,9 +726,9 @@ class GarmentAligner:
                 n_lo = self._outward_perp(d_lo, viewer_side)
                 n_kn = self._unit_vec(n_up + n_lo, n_up)
 
-                # Generous tailored pant-leg width covering underlying jeans cleanly (adults & kids!)
-                r_kn = max(0.39 * hw, 0.24 * sw)
-                r_an = max(0.30 * hw, 0.19 * sw)
+                # Generous tailored pant-leg width covering underlying jeans cleanly from thigh to cuff
+                r_kn = max(0.43 * hw, 0.26 * sw)
+                r_an = max(0.34 * hw, 0.21 * sw)
 
                 dst_kn_out = kn_pt + r_kn * n_kn
                 dst_kn_in = kn_pt - r_kn * n_kn
@@ -729,7 +736,7 @@ class GarmentAligner:
                 dst_an_in = hem_pt - r_an * n_lo
 
                 leg_dst = np.stack(
-                    [pelvis_out, crotch_in, dst_kn_out, dst_kn_in, dst_an_out, dst_an_in],
+                    [thigh_out, thigh_in, dst_kn_out, dst_kn_in, dst_an_out, dst_an_in],
                     axis=0,
                 ).astype(np.float32)
 
@@ -861,16 +868,16 @@ class GarmentAligner:
                 if min_hem <= mask_reach <= max_hem:
                     y_hem = 0.5 * y_hem + 0.5 * mask_reach
 
-            # Sit top of ribbed collar cleanly right at the collarbone / base of neck (covers old shoulder seam)
-            y_collar_top = -0.26 * sw
+            # Sit top of collar cleanly right at the base of neck (covers existing collar/shoulder seam)
+            y_collar_top = -0.31 * sw
             if mask_y_top is not None:
                 cand_top = (mask_y_top - float(sh_center[1]))
-                if -0.32 * sw <= cand_top <= -0.14 * sw:
-                    y_collar_top = cand_top
+                if -0.36 * sw <= cand_top <= -0.16 * sw:
+                    y_collar_top = min(y_collar_top, cand_top)
             if "nose" in kp:
                 nose_off = float(kp["nose"][1]) - float(sh_center[1])
-                # Keep collar cleanly below chin (~46% down from nose to shoulder center = throat base)
-                chin_safe_top = nose_off + 0.46 * abs(nose_off)
+                # Keep collar cleanly below chin (~38% down from nose to shoulder center = neck base)
+                chin_safe_top = nose_off + 0.38 * abs(nose_off)
                 y_collar_top = max(y_collar_top, chin_safe_top)
 
             span = max(torso_h, y_hem - y_collar_top)

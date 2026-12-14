@@ -282,10 +282,11 @@ class GarmentRenderer:
                 pe_exp = cv2.GaussianBlur(cv2.dilate(pe_u8, k_exp).astype(np.float32) / 255.0, (7, 7), 0)
                 edit_zone *= pe_exp
 
+        pr_u8 = np.zeros((h, w), dtype=np.uint8)
         if bundle.preserve_mask is not None and np.any(bundle.preserve_mask >= 128):
-            pr_u8 = (bundle.preserve_mask >= 128).astype(np.uint8) * 255
-            if pr_u8.shape[:2] != (h, w):
-                pr_u8 = cv2.resize(pr_u8, (w, h), interpolation=cv2.INTER_NEAREST)
+            pr_raw = (bundle.preserve_mask >= 128).astype(np.uint8) * 255
+            if pr_raw.shape[:2] != (h, w):
+                pr_raw = cv2.resize(pr_raw, (w, h), interpolation=cv2.INTER_NEAREST)
             sh_c = bundle.torso_anchors.get("shoulder_center")
             sw_px = float(bundle.torso_anchors.get("shoulder_width_px", 0.0))
             if clothing_type != "Bottoms" and sh_c is not None and sw_px >= 16.0:
@@ -303,39 +304,106 @@ class GarmentRenderer:
                             hx += (vx / vlen) * (0.55 * hand_r)
                             hy += (vy / vlen) * (0.55 * hand_r)
                         cv2.circle(keep_pr, (int(round(hx)), int(round(hy))), hand_r, 255, thickness=-1)
-                pr_u8 = cv2.bitwise_and(pr_u8, keep_pr)
+                pr_u8 = cv2.bitwise_and(pr_raw, keep_pr)
+            elif clothing_type == "Bottoms":
+                hip_c = bundle.torso_anchors.get("hip_center")
+                if hip_c is not None and sw_px >= 16.0:
+                    keep_pr = np.zeros((h, w), dtype=np.uint8)
+                    keep_pr[: int(np.clip(round(float(hip_c[1]) + 0.05 * sw_px), 0, h)), :] = 255
+                    hand_r = max(6, int(round(0.20 * sw_px)))
+                    for side in ("left", "right"):
+                        wr = bundle.keypoints_resized.get(f"{side}_wrist")
+                        el = bundle.keypoints_resized.get(f"{side}_elbow")
+                        if wr is not None:
+                            hx, hy = float(wr[0]), float(wr[1])
+                            if el is not None:
+                                vx, vy = hx - float(el[0]), hy - float(el[1])
+                                vlen = max(1e-3, float(np.hypot(vx, vy)))
+                                hx += (vx / vlen) * (0.45 * hand_r)
+                                hy += (vy / vlen) * (0.45 * hand_r)
+                            cv2.circle(keep_pr, (int(round(hx)), int(round(hy))), hand_r, 255, thickness=-1)
+                    ankles = [bundle.keypoints_resized[k][1] for k in ("left_ankle", "right_ankle") if k in bundle.keypoints_resized]
+                    if ankles:
+                        keep_pr[int(np.clip(round(min(ankles) - 0.04 * sw_px), 0, h)) :, :] = 255
+                    pr_u8 = cv2.bitwise_and(pr_raw, keep_pr)
+                else:
+                    pr_u8 = pr_raw
+            else:
+                pr_u8 = pr_raw
             pr_soft = cv2.GaussianBlur(pr_u8.astype(np.float32) / 255.0, (5, 5), 1.0)
             edit_zone *= (1.0 - pr_soft)
 
-        if clothing_type == "Bottoms" and bundle.clothing_mask is not None:
-            cm_ys = np.where(bundle.clothing_mask >= 128)[0]
-            if len(cm_ys) >= 40:
-                waist_cut = max(0, int(np.percentile(cm_ys, 2)) - 4)
-                hip_c = bundle.torso_anchors.get("hip_center")
-                th_px = float(bundle.torso_anchors.get("torso_height_px", 0.0))
-                if hip_c is not None and th_px > 20.0:
-                    waist_cut = int(
-                        np.clip(
-                            waist_cut,
-                            max(0, int(round(float(hip_c[1]) - 0.22 * th_px))),
-                            max(0, int(round(float(hip_c[1]) + 0.26 * th_px))),
+        waist_cut = 0
+        if clothing_type == "Bottoms":
+            hip_c = bundle.torso_anchors.get("hip_center")
+            th_px = float(bundle.torso_anchors.get("torso_height_px", 0.0))
+            if hip_c is not None and th_px > 20.0:
+                waist_cut = max(0, int(round(float(hip_c[1]) - 0.05 * th_px)))
+            if bundle.clothing_mask is not None:
+                cm_ys = np.where(bundle.clothing_mask >= 128)[0]
+                if len(cm_ys) >= 40:
+                    cand_cut = max(0, int(np.percentile(cm_ys, 2)) - 2)
+                    if hip_c is not None and th_px > 20.0:
+                        waist_cut = int(
+                            np.clip(
+                                cand_cut,
+                                max(0, int(round(float(hip_c[1]) - 0.08 * th_px))),
+                                max(0, int(round(float(hip_c[1]) + 0.28 * th_px))),
+                            )
                         )
-                    )
-                if waist_cut > 4:
-                    fade = np.ones((h, 1), dtype=np.float32)
-                    fade[: max(0, waist_cut - 3), 0] = 0.0
-                    b0, b1 = max(0, waist_cut - 3), min(h, waist_cut + 3)
-                    if b1 > b0:
-                        fade[b0:b1, 0] = np.linspace(0.0, 1.0, b1 - b0, dtype=np.float32)
-                    edit_zone *= fade
+                    else:
+                        waist_cut = cand_cut
+            if waist_cut > 4:
+                fade = np.ones((h, 1), dtype=np.float32)
+                fade[: max(0, waist_cut - 3), 0] = 0.0
+                b0, b1 = max(0, waist_cut - 3), min(h, waist_cut + 3)
+                if b1 > b0:
+                    fade[b0:b1, 0] = np.linspace(0.0, 1.0, b1 - b0, dtype=np.float32)
+                edit_zone *= fade
 
         eff_alpha = np.minimum(
             np.clip(cv2.GaussianBlur(edit_zone, (3, 3), 0.8), 0.0, 1.0),
             wa_full,
         ).astype(np.float32)
-        a3 = eff_alpha[:, :, None]
+
+        base_person = person_rgb
+        if bundle.clothing_mask is not None:
+            cm_bin = bundle.clothing_mask >= 128
+            if clothing_type == "Bottoms" and waist_cut > 4:
+                cm_bin = cm_bin.copy()
+                cm_bin[: waist_cut + 4, :] = False
+            cm_area = int(np.count_nonzero(cm_bin))
+            if cm_area >= 400:
+                leftover = cm_bin & (eff_alpha < 0.15) & (pr_u8 == 0)
+                if bundle.preserve_mask is not None:
+                    leftover = leftover & (bundle.preserve_mask < 128)
+                lo_area = int(np.count_nonzero(leftover))
+                max_lo = int(0.35 * cm_area) if clothing_type == "Bottoms" else int(0.32 * cm_area)
+                if 20 <= lo_area <= max_lo:
+                    lo_u8 = leftover.astype(np.uint8) * 255
+                    lo_u8 = cv2.dilate(lo_u8, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+                    if clothing_type == "Bottoms" and waist_cut > 4:
+                        lo_u8[: waist_cut + 4, :] = 0
+                    if bundle.preserve_mask is not None:
+                        lo_u8[bundle.preserve_mask >= 128] = 0
+                    lo_u8[eff_alpha >= 0.45] = 0
+                    if np.any(lo_u8):
+                        ys_l, xs_l = np.where(lo_u8 > 0)
+                        py0, py1 = max(0, int(ys_l.min()) - 14), min(h, int(ys_l.max()) + 15)
+                        px0, px1 = max(0, int(xs_l.min()) - 14), min(w, int(xs_l.max()) + 15)
+                        base_person = person_rgb.copy()
+                        base_person[py0:py1, px0:px1] = cv2.inpaint(
+                            person_rgb[py0:py1, px0:px1],
+                            lo_u8[py0:py1, px0:px1],
+                            inpaintRadius=5,
+                            flags=cv2.INPAINT_TELEA,
+                        )
+                        lo_soft = cv2.GaussianBlur(lo_u8.astype(np.float32) / 255.0, (5, 5), 1.0)
+                        eff_alpha = np.maximum(eff_alpha, lo_soft * 0.92).astype(np.float32)
+
+        a3 = np.minimum(eff_alpha, wa_full)[:, :, None]
         blended = np.clip(
-            person_rgb.astype(np.float32) * (1.0 - a3) + wp_lit.astype(np.float32) * a3,
+            base_person.astype(np.float32) * (1.0 - a3) + wp_lit.astype(np.float32) * a3,
             0.0,
             255.0,
         ).astype(np.uint8)

@@ -148,6 +148,8 @@ def normalize_clothing_type(clothing_type: str | None, article_type: str = "") -
         "tracksuits",
     }:
         return "Dresses"
+    if art in {"dupatta", "suspenders", "ties", "caps", "scarves", "stoles", "mufflers", "sarees"}:
+        return "Other"
     return "Tops" if raw == "" else "Other"
 
 
@@ -198,7 +200,6 @@ def _corner_bilinear_bg_lab(lab: np.ndarray) -> tuple[np.ndarray, float, float]:
 def _isolate_rgb_background_to_rgba(rgb: np.ndarray, clothing_type: str = "Tops") -> np.ndarray:
     """Convert any RGB studio/flat-lay garment photo into clean halo-free RGBA using gradient wall + GrabCut."""
     h, w = rgb.shape[:2]
-    # Work at capped size (max 280px) so GrabCut runs in ~7 ms cleanly regardless of HD input resolution
     max_side = max(h, w)
     if max_side > 280:
         s = 280.0 / float(max_side)
@@ -212,6 +213,10 @@ def _isolate_rgb_background_to_rgba(rgb: np.ndarray, clothing_type: str = "Tops"
     gray_s = cv2.cvtColor(rgb_s, cv2.COLOR_RGB2GRAY)
     blur_s = cv2.GaussianBlur(gray_s.astype(np.float32), (5, 5), 0.0)
     local_std = cv2.GaussianBlur(np.abs(gray_s.astype(np.float32) - blur_s), (5, 5), 0.0)
+
+    gx = cv2.Sobel(lab_s[:, :, 0], cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(lab_s[:, :, 0], cv2.CV_32F, 0, 1, ksize=3)
+    grad_mag = np.hypot(gx, gy)
 
     bg_surf, corner_l, corner_chroma = _corner_bilinear_bg_lab(lab_s)
     surf_dist = np.linalg.norm(lab_s - bg_surf, axis=2)
@@ -230,23 +235,34 @@ def _isolate_rgb_background_to_rgba(rgb: np.ndarray, clothing_type: str = "Tops"
 
     c_surf = surf_dist[sh // 4 : (3 * sh) // 4, sw // 4 : (3 * sw) // 4]
     c_chroma = chroma[sh // 4 : (3 * sh) // 4, sw // 4 : (3 * sw) // 4]
+    center_chroma_p75 = float(np.percentile(c_chroma, 75))
+    center_surf_p50 = float(np.percentile(c_surf, 50))
     is_white_bg = corner_l > 195.0 and corner_chroma < 12.0
-    is_white_on_white = is_white_bg and float(np.percentile(c_surf, 70)) < 15.0 and float(np.percentile(c_chroma, 75)) < 11.0
+    is_white_on_white = is_white_bg and float(np.percentile(c_surf, 70)) < 11.0 and center_chroma_p75 < 10.0
 
-    # Seed border-connected wall pixels safely using smooth 2D wall prediction (strips beige/grey gradients!)
+    edges = cv2.Canny(cv2.GaussianBlur(gray_s, (5, 5), 0), 7, 22)
+    edges = cv2.dilate(edges, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)), iterations=1)
+    # Bridge small contour breaks along bright sleeves/hems so wall flood never leaks into white chests
+    barrier_raw = (edges > 0) | (grad_mag > (6.0 if is_white_on_white else 9.0))
+    has_barrier = cv2.morphologyEx(
+        barrier_raw.astype(np.uint8),
+        cv2.MORPH_CLOSE,
+        cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9)),
+    ) > 0
+
     if is_white_on_white:
-        edges = cv2.Canny(cv2.GaussianBlur(gray_s, (5, 5), 0), 8, 26)
-        edges = cv2.dilate(edges, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)), iterations=1)
-        flat_wall = (dist_min < 2.6) & (local_std < 1.2) & (edges == 0)
+        flat_wall = (dist_min < 2.5) & (local_std < 1.1) & (~has_barrier)
+    elif center_chroma_p75 < 14.0 or center_surf_p50 < 26.0:
+        # Pale/white/ivory shirts on studio grey or beige walls: stay strictly inside wall band & respect edges!
+        flat_wall = ((dist_min < 7.5) & (local_std < 2.0) & (~has_barrier)) | ((dist_min < 4.0) & (~has_barrier))
     else:
         flat_wall = (
-            (dist_min < 15.0)
-            | ((surf_dist < 28.0) & (chroma < 14.0) & (local_std < 3.6))
-            | ((edge_dist < 22.0) & (chroma < 12.0) & (local_std < 3.0))
+            (dist_min < 13.0)
+            | ((surf_dist < 24.0) & (chroma < 12.0) & (local_std < 3.0) & (~has_barrier))
+            | ((edge_dist < 20.0) & (chroma < 11.0) & (local_std < 2.6) & (~has_barrier))
         )
 
     _, cc_labels = cv2.connectedComponents(flat_wall.astype(np.uint8), connectivity=4)
-    # Bottoms cuffs often reach bottom edge: seed border-BG from top/left/right + bottom wall gap
     border_lbls = (
         set(np.unique(cc_labels[0, :]))
         | set(np.unique(cc_labels[-1, :]))
@@ -256,7 +272,6 @@ def _isolate_rgb_background_to_rgba(rgb: np.ndarray, clothing_type: str = "Tops"
     border_lbls.discard(0)
     bg_flood = np.isin(cc_labels, list(border_lbls))
 
-    # Build GrabCut trimap
     gc_mask = np.full((sh, sw), cv2.GC_PR_FGD if is_white_on_white else cv2.GC_PR_BGD, dtype=np.uint8)
     rim = np.zeros((sh, sw), dtype=bool)
     rim[:2, :] = True
@@ -264,31 +279,30 @@ def _isolate_rgb_background_to_rgba(rgb: np.ndarray, clothing_type: str = "Tops"
     rim[:, -2:] = True
     if clothing_type != "Bottoms":
         rim[-2:, :] = True
-    gc_mask[rim & (dist_min < (3.5 if is_white_on_white else 14.0))] = cv2.GC_BGD
+    gc_mask[rim & (dist_min < (3.5 if is_white_on_white else 11.0))] = cv2.GC_BGD
     gc_mask[bg_flood] = cv2.GC_BGD
 
-    # Protect center garment interior seeds so patterned/light tops never lose fabric
     if is_white_on_white:
         gc_mask[(~bg_flood) & ((local_std > 1.8) | (dist_min > 4.5))] = cv2.GC_FGD
-    else:
-        strong_fg = (~bg_flood) & ((surf_dist > 28.0) | (chroma > 16.0))
-        gc_mask[(~bg_flood) & (surf_dist > 14.0)] = cv2.GC_PR_FGD
-        gc_mask[strong_fg] = cv2.GC_FGD
-
-    # For pure white-on-white items, clean border flood-fill + morphology preserves crisp contours best
-    if is_white_on_white:
         fg_s = np.where(~bg_flood, 255, 0).astype(np.uint8)
-    elif np.any(gc_mask == cv2.GC_BGD) and np.any((gc_mask == cv2.GC_FGD) | (gc_mask == cv2.GC_PR_FGD)):
-        bgd_model = np.zeros((1, 65), dtype=np.float64)
-        fgd_model = np.zeros((1, 65), dtype=np.float64)
-        bgr_s = cv2.cvtColor(rgb_s, cv2.COLOR_RGB2BGR)
-        try:
-            cv2.grabCut(bgr_s, gc_mask, None, bgd_model, fgd_model, 4, cv2.GC_INIT_WITH_MASK)
-            fg_s = np.where((gc_mask == cv2.GC_FGD) | (gc_mask == cv2.GC_PR_FGD), 255, 0).astype(np.uint8)
-        except cv2.error:
+    else:
+        gc_mask[(~bg_flood) & ((surf_dist > 9.0) | (chroma > 10.0) | (local_std > 2.2))] = cv2.GC_PR_FGD
+        gc_mask[(~bg_flood) & ((surf_dist > 18.0) | (chroma > 15.0))] = cv2.GC_FGD
+        if np.any(gc_mask == cv2.GC_BGD) and np.any((gc_mask == cv2.GC_FGD) | (gc_mask == cv2.GC_PR_FGD)):
+            bgd_model = np.zeros((1, 65), dtype=np.float64)
+            fgd_model = np.zeros((1, 65), dtype=np.float64)
+            bgr_s = cv2.cvtColor(rgb_s, cv2.COLOR_RGB2BGR)
+            try:
+                cv2.grabCut(bgr_s, gc_mask, None, bgd_model, fgd_model, 4, cv2.GC_INIT_WITH_MASK)
+                fg_s = np.where((gc_mask == cv2.GC_FGD) | (gc_mask == cv2.GC_PR_FGD), 255, 0).astype(np.uint8)
+            except cv2.error:
+                fg_s = np.where(~bg_flood, 255, 0).astype(np.uint8)
+        else:
             fg_s = np.where(~bg_flood, 255, 0).astype(np.uint8)
-    else:
-        fg_s = np.where(~bg_flood, 255, 0).astype(np.uint8)
+
+        # Guard: if GrabCut collapsed a pale garment below ~10%, trust the edge-bounded flood inverse
+        if float(np.count_nonzero(fg_s)) / float(fg_s.size) < 0.10 and float(np.count_nonzero(~bg_flood)) / float(fg_s.size) >= 0.15:
+            fg_s = np.where(~bg_flood, 255, 0).astype(np.uint8)
 
     # Smooth morphology + keep single largest garment component
     k_small = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))

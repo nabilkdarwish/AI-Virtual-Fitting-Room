@@ -204,52 +204,5 @@ class TryOnCompositor:
             cv2.putText(right, "Virtual Fitting Room", (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.62, (120, 245, 195), 2, cv2.LINE_AA)
             return cv2.hconcat([left, right])
 
-        if m == "hologram":
-            # 4-quadrant Pepper's Ghost holographic projection on deep black stage
-            h, w = tryon_bgr.shape[:2]
-            side = max(480, min(720, max(h, w)))
-            canvas = np.zeros((side, side, 3), dtype=np.uint8)
-            tile_s = max(64, int(round(side * 0.32)))
-            aspect = float(w) / float(max(1, h))
-            if aspect >= 1.0:
-                tw = tile_s
-                th = max(32, int(round(tile_s / aspect)))
-            else:
-                th = tile_s
-                tw = max(32, int(round(tile_s * aspect)))
-            tile = cv2.resize(tryon_bgr, (tw, th), interpolation=cv2.INTER_AREA)
-
-            cx, cy = side // 2, side // 2
-            gap = max(24, int(round(side * 0.08)))
-
-            # Top (facing center -> rotated 180)
-            top_img = cv2.rotate(tile, cv2.ROTATE_180)
-            ty0 = max(0, cy - gap - th)
-            tx0 = max(0, cx - tw // 2)
-            canvas[ty0 : ty0 + th, tx0 : tx0 + tw] = top_img[: side - ty0, : side - tx0]
-
-            # Bottom (upright)
-            by0 = min(side - th, cy + gap)
-            bx0 = max(0, cx - tw // 2)
-            canvas[by0 : by0 + th, bx0 : bx0 + tw] = tile[: side - by0, : side - bx0]
-
-            # Left (rotated 90 CW)
-            left_img = cv2.rotate(tile, cv2.ROTATE_90_CLOCKWISE)
-            lh, lw = left_img.shape[:2]
-            lx0 = max(0, cx - gap - lw)
-            ly0 = max(0, cy - lh // 2)
-            canvas[ly0 : ly0 + lh, lx0 : lx0 + lw] = left_img[: side - ly0, : side - lx0]
-
-            # Right (rotated 90 CCW)
-            right_img = cv2.rotate(tile, cv2.ROTATE_90_COUNTERCLOCKWISE)
-            rh, rw = right_img.shape[:2]
-            rx0 = min(side - rw, cx + gap)
-            ry0 = max(0, cy - rh // 2)
-            canvas[ry0 : ry0 + rh, rx0 : rx0 + rw] = right_img[: side - ry0, : side - rx0]
-
-            cv2.drawMarker(canvas, (cx, cy), (80, 210, 175), cv2.MARKER_CROSS, 18, 1, cv2.LINE_AA)
-            cv2.putText(canvas, "HOLOGRAM 4-WAY", (12, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (110, 225, 190), 1, cv2.LINE_AA)
-            return canvas
-
         # Default: full clean virtual mirror
         return tryon_bgr

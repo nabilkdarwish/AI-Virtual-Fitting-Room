@@ -6,7 +6,6 @@ import importlib
 import sys
 import threading
 import time
-import uuid
 from pathlib import Path
 from typing import Any
 
@@ -16,19 +15,17 @@ import numpy as np
 try:
     from .application_config import DEFAULT_APP_CONFIG, AppConfig
     from .display_controller import DisplayController
-    from .recommendation_engine import FashionRecommendationEngine, analyze_user_tone
     from .session_manager import SessionManager
     from .voice_controller import VoiceCommandController
 except ImportError:
     from application_config import DEFAULT_APP_CONFIG, AppConfig
     from display_controller import DisplayController
-    from recommendation_engine import FashionRecommendationEngine, analyze_user_tone
     from session_manager import SessionManager
     from voice_controller import VoiceCommandController
 
 
 class LiveMirrorService:
-    """Owns VirtualTryOnEngine, laptop webcam lifecycle, static photos, recommendations, and MJPEG stream."""
+    """Owns VirtualTryOnEngine, laptop webcam lifecycle, static photos, and MJPEG frame production."""
 
     def __init__(
         self,
@@ -53,13 +50,11 @@ class LiveMirrorService:
         self._eval_mod = importlib.import_module("model_evaluation")
 
         self._engine: Any | None = None
-        self._recommender: FashionRecommendationEngine | None = None
         self._engine_lock = threading.RLock()
         self._frame_lock = threading.RLock()
         self._frame_cond = threading.Condition(self._frame_lock)
 
         self._latest_bgr: np.ndarray | None = None
-        self._latest_raw_bgr: np.ndarray | None = None
         self._latest_jpeg: bytes | None = None
         self._frame_seq: int = 0
 
@@ -68,10 +63,6 @@ class LiveMirrorService:
         self._kids_bgr: np.ndarray | None = None
         self._uploaded_bgr: np.ndarray | None = None
         self._upload_counter: int = 0
-
-        # Custom uploaded garments registry
-        self._custom_dir = Path(config.custom_garments_dir)
-        self._custom_garments: dict[str, dict[str, Any]] = {}
 
         # Camera + background loop state
         self._cam: Any | None = None
@@ -100,25 +91,7 @@ class LiveMirrorService:
     def engine(self) -> Any:
         return self._ensure_engine()
 
-    @property
-    def recommender(self) -> FashionRecommendationEngine:
-        with self._engine_lock:
-            if self._recommender is None:
-                self._recommender = FashionRecommendationEngine(self.engine.loader)
-            return self._recommender
-
-    # ---- Catalog & Custom Garment Helpers ----
-
-    def _resolve_garment_ref(self, gid: str | None) -> Any:
-        """Resolve a product_id or custom garment ID into a LoadedGarment or validated product_id."""
-        if gid is None:
-            return None
-        with self._frame_lock:
-            custom = self._custom_garments.get(gid)
-        if custom is not None:
-            return custom["loaded"]
-        self.engine.loader.get_item(gid)  # Raises KeyError if unknown
-        return gid
+    # ---- Catalog Helpers ----
 
     def get_catalog_items(
         self,
@@ -135,6 +108,7 @@ class LiveMirrorService:
         loader = self.engine.loader
         all_items = loader.list_items(hd_only=hd_only)
 
+        # Apply filters cleanly
         filtered = all_items
         if category and category.casefold() != "all":
             cat_cf = category.strip().casefold()
@@ -207,98 +181,11 @@ class LiveMirrorService:
         }
 
     def resolve_garment_image(self, product_id: str) -> Path | None:
-        with self._frame_lock:
-            custom = self._custom_garments.get(product_id)
-        if custom is not None:
-            p = Path(custom["image_path"])
-            return p if p.is_file() else None
         try:
             item = self.engine.loader.get_item(product_id)
             return item.image_path if item.image_path.is_file() else None
         except Exception:
             return None
-
-    def list_custom_garments(self) -> list[dict[str, Any]]:
-        with self._frame_lock:
-            return [
-                {
-                    "product_id": g["product_id"],
-                    "product_name": g["product_name"],
-                    "clothing_type": g["clothing_type"],
-                    "image_url": f"/api/catalog/image/{g['product_id']}",
-                    "created_at": g["created_at"],
-                }
-                for g in self._custom_garments.values()
-            ]
-
-    def set_uploaded_garment(
-        self,
-        image_bytes: bytes,
-        *,
-        clothing_type: str = "Tops",
-        name: str | None = None,
-    ) -> dict[str, Any]:
-        """Decode and register a custom garment PNG/JPG upload and apply it onto the active mirror."""
-        arr = np.frombuffer(image_bytes, dtype=np.uint8)
-        raw = cv2.imdecode(arr, cv2.IMREAD_UNCHANGED)
-        if raw is None or raw.size == 0:
-            raise ValueError("Uploaded garment file is not a valid PNG/JPEG/WEBP image.")
-
-        if raw.ndim == 2:
-            rgba_or_rgb = cv2.cvtColor(raw, cv2.COLOR_GRAY2RGB)
-        elif raw.shape[2] == 4:
-            rgba_or_rgb = cv2.cvtColor(raw, cv2.COLOR_BGRA2RGBA)
-        else:
-            rgba_or_rgb = cv2.cvtColor(raw[:, :, :3], cv2.COLOR_BGR2RGB)
-
-        from garment_loader import normalize_clothing_type
-
-        norm_type = normalize_clothing_type(clothing_type)
-        gid = f"CUSTOM_{uuid.uuid4().hex[:8].upper()}"
-        display_name = (name or "").strip() or f"Custom {norm_type[:-1] if norm_type.endswith('s') else norm_type} ({gid})"
-
-        self._custom_dir.mkdir(parents=True, exist_ok=True)
-        save_path = self._custom_dir / f"{gid}.png"
-        loaded = self.engine.loader.load_from_array(
-            rgba_or_rgb,
-            clothing_type=norm_type,
-            metadata={"product_id": gid, "product_name": display_name, "custom": True},
-        )
-        cv2.imwrite(str(save_path), cv2.cvtColor(loaded.rgba, cv2.COLOR_RGBA2BGRA))
-
-        entry = {
-            "product_id": gid,
-            "product_name": display_name,
-            "clothing_type": norm_type,
-            "image_path": save_path,
-            "loaded": loaded,
-            "created_at": time.time(),
-        }
-        with self._frame_lock:
-            if len(self._custom_garments) >= 24:
-                oldest_key = next(iter(self._custom_garments))
-                self._custom_garments.pop(oldest_key, None)
-            self._custom_garments[gid] = entry
-
-        cur = self.sessions.get_state()
-        if norm_type == "Bottoms":
-            new_top, new_bottom = cur.top_id, gid
-        else:
-            new_top, new_bottom = gid, cur.bottom_id
-
-        self.engine.reset_session()
-        self._last_static_render_key = None
-        state = self.sessions.update(top_id=new_top, bottom_id=new_bottom, last_selected_id=gid)
-        self._wake_event.set()
-        return {
-            "garment": {
-                "product_id": gid,
-                "product_name": display_name,
-                "clothing_type": norm_type,
-                "image_url": f"/api/catalog/image/{gid}",
-            },
-            "state": state,
-        }
 
     # ---- Source & Camera Control ----
 
@@ -358,12 +245,10 @@ class LiveMirrorService:
 
     def start_mirror(self, source_mode: str = "webcam") -> dict[str, Any]:
         """Start the mirror in webcam, adult_photo, kids_photo, or uploaded mode."""
-        if source_mode == "uploaded" and self._uploaded_bgr is None:
-            raise ValueError("No photo uploaded yet. Please upload a person image via /api/tryon/upload first.")
-
         if source_mode == "webcam":
             ok, err = self._open_camera_with_fallback()
             if not ok:
+                # Gracefully stay responsive and inform the user clearly without crashing
                 state = self.sessions.update(
                     mirror_running=True,
                     source_mode="adult_photo",
@@ -401,8 +286,6 @@ class LiveMirrorService:
             active_engine_mode="idle",
             live_fps=0.0,
         )
-        with self._frame_cond:
-            self._frame_cond.notify_all()
         self._wake_event.set()
         return state
 
@@ -419,76 +302,53 @@ class LiveMirrorService:
         cur = self.sessions.get_state()
         new_top = cur.top_id
         new_bottom = cur.bottom_id
-        last_sel = cur.last_selected_id
 
         if clear_slot == "top":
             new_top = None
-            last_sel = new_bottom
         elif clear_slot == "bottom":
             new_bottom = None
-            last_sel = new_top
         elif clear_slot == "all":
-            new_top, new_bottom, last_sel = None, None, None
+            new_top, new_bottom = None, None
         elif product_id is not None:
-            with self._frame_lock:
-                custom = self._custom_garments.get(product_id)
-            if custom is not None:
-                ctype = custom["clothing_type"]
-                pid = custom["product_id"]
+            item = self.engine.loader.get_item(product_id)
+            if slot == "bottom" or (slot is None and item.clothing_type == "Bottoms"):
+                new_bottom = item.product_id
             else:
-                item = self.engine.loader.get_item(product_id)
-                ctype = item.clothing_type
-                pid = item.product_id
-            if slot == "bottom" or (slot is None and ctype == "Bottoms"):
-                new_bottom = pid
-            else:
-                new_top = pid
-            last_sel = pid
+                new_top = item.product_id
         else:
             if top_id is not None:
-                if top_id:
-                    self._resolve_garment_ref(top_id)
                 new_top = top_id or None
-                last_sel = new_top or new_bottom
             if bottom_id is not None:
-                if bottom_id:
-                    self._resolve_garment_ref(bottom_id)
                 new_bottom = bottom_id or None
-                if bottom_id:
-                    last_sel = bottom_id
 
         self.engine.reset_session()
         self._last_static_render_key = None
-        state = self.sessions.update(top_id=new_top, bottom_id=new_bottom, last_selected_id=last_sel)
+        state = self.sessions.update(top_id=new_top, bottom_id=new_bottom)
         self._wake_event.set()
         return state
 
     def step_garment(self, direction: int = 1) -> dict[str, Any]:
-        """Step Next (+1) or Previous (-1) cleanly through ALL items matching the active catalog filter."""
+        """Step Next (+1) or Previous (-1) through the currently active catalog filter."""
         st = self.sessions.get_state()
-        items = self.engine.loader.list_items(
-            target_category=None if st.filter_category == "All" else st.filter_category,
-            clothing_type=None if st.filter_clothing_type == "All" else st.filter_clothing_type,
-            color=None if st.filter_color == "All" else st.filter_color,
+        res = self.get_catalog_items(
+            category=st.filter_category,
+            clothing_type=st.filter_clothing_type,
+            color=st.filter_color,
             hd_only=st.filter_hd_only,
+            limit=200,
         )
+        items = res["items"]
         if not items:
-            items = self.engine.loader.list_items(hd_only=True)
+            items = self.get_catalog_items(hd_only=True, limit=200)["items"]
         if not items:
             return self.sessions.snapshot()
 
-        ids = [it.product_id for it in items]
-        if st.filter_clothing_type == "Bottoms":
-            active_ref = st.bottom_id
-        elif st.filter_clothing_type in ("Tops", "Dresses"):
-            active_ref = st.top_id
-        else:
-            active_ref = st.last_selected_id or st.top_id or st.bottom_id
-
+        ids = [it["product_id"] for it in items]
+        active_ref = st.bottom_id if st.filter_clothing_type == "Bottoms" else (st.top_id or st.bottom_id)
         if active_ref in ids:
             idx = (ids.index(active_ref) + (1 if direction >= 0 else -1)) % len(ids)
         else:
-            idx = 0 if direction >= 0 else len(ids) - 1
+            idx = 0
         return self.select_garment(product_id=ids[idx])
 
     def set_uploaded_photo(self, image_bytes: bytes) -> dict[str, Any]:
@@ -497,6 +357,7 @@ class LiveMirrorService:
         bgr = cv2.imdecode(arr, cv2.IMREAD_COLOR)
         if bgr is None or bgr.size == 0:
             raise ValueError("Uploaded file is not a valid PNG/JPEG image.")
+        # Cap giant phone uploads smoothly to max 960px side
         h, w = bgr.shape[:2]
         if max(h, w) > 960:
             s = 960.0 / float(max(h, w))
@@ -505,186 +366,22 @@ class LiveMirrorService:
         self._upload_counter += 1
         return self.start_mirror(source_mode="uploaded")
 
-    def render_image_once(
-        self,
-        person_bytes: bytes,
-        *,
-        top_id: str | None = None,
-        bottom_id: str | None = None,
-        garment_bytes: bytes | None = None,
-        garment_type: str = "Tops",
-        view_mode: str = "mirror",
-        render_mode: str = "ai",
-        split_ratio: float = 0.5,
-    ) -> tuple[bytes, dict[str, Any]]:
-        """Stateless single-shot Virtual Try-On render (for evaluation/API consumers without mutating session)."""
-        arr = np.frombuffer(person_bytes, dtype=np.uint8)
-        person_bgr = cv2.imdecode(arr, cv2.IMREAD_COLOR)
-        if person_bgr is None or person_bgr.size == 0:
-            raise ValueError("Invalid person image.")
-        h, w = person_bgr.shape[:2]
-        if max(h, w) > 960:
-            s = 960.0 / float(max(h, w))
-            person_bgr = cv2.resize(
-                person_bgr, (max(1, int(round(w * s))), max(1, int(round(h * s)))), interpolation=cv2.INTER_AREA
-            )
-
-        top_ref = self._resolve_garment_ref(top_id) if top_id else None
-        bottom_ref = self._resolve_garment_ref(bottom_id) if bottom_id else None
-
-        if garment_bytes:
-            g_arr = np.frombuffer(garment_bytes, dtype=np.uint8)
-            g_raw = cv2.imdecode(g_arr, cv2.IMREAD_UNCHANGED)
-            if g_raw is None or g_raw.size == 0:
-                raise ValueError("Invalid garment image.")
-            if g_raw.ndim == 2:
-                g_rgb = cv2.cvtColor(g_raw, cv2.COLOR_GRAY2RGB)
-            elif g_raw.shape[2] == 4:
-                g_rgb = cv2.cvtColor(g_raw, cv2.COLOR_BGRA2RGBA)
-            else:
-                g_rgb = cv2.cvtColor(g_raw[:, :, :3], cv2.COLOR_BGR2RGB)
-            from garment_loader import normalize_clothing_type
-
-            nt = normalize_clothing_type(garment_type)
-            loaded_custom = self.engine.loader.load_from_array(
-                g_rgb, clothing_type=nt, metadata={"product_id": "STATELESS_CUSTOM"}
-            )
-            if nt == "Bottoms":
-                bottom_ref = loaded_custom
-            else:
-                top_ref = loaded_custom
-
-        out = self.engine.process_frame(
-            person_bgr,
-            top_id=top_ref,
-            bottom_id=bottom_ref,
-            live_mode=False,
-            use_ai=(render_mode == "ai"),
-            view_mode=view_mode,
-            split_ratio=split_ratio,
-        )
-        ok, buf = cv2.imencode(".jpg", out.output_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), int(self.config.jpeg_quality)])
-        if not ok:
-            raise RuntimeError("Failed to encode rendered image.")
-        meta = {
-            "person_detected": out.person_detected,
-            "active_garment_ids": out.active_garment_ids,
-            "active_mode": out.active_mode,
-            "device_used": out.device_used,
-            "precision_used": out.precision_used,
-            "total_latency_ms": out.total_latency_ms,
-            "stage_timings_ms": out.stage_timings_ms,
-            "body_profile": out.metadata.get("body_profile", {}),
-        }
-        return buf.tobytes(), meta
-
     def capture_snapshot(self) -> dict[str, Any]:
         """Save the latest rendered Virtual Mirror frame to snapshots/."""
         with self._frame_lock:
             bgr = None if self._latest_bgr is None else self._latest_bgr.copy()
         st = self.sessions.get_state()
         if bgr is None:
+            # Force one render of current static photo if mirror hasn't rendered yet
             out = self.render_once_sync()
             bgr = out.output_bgr
         gids = [x for x in (st.top_id, st.bottom_id) if x]
         return self.display.save_snapshot(bgr, garment_ids=gids, view_mode=st.view_mode)
 
-    # ---- Personalized Fashion Recommendations ----
-
-    def _current_user_tone(self) -> dict[str, Any]:
-        with self._frame_lock:
-            raw = None if self._latest_raw_bgr is None else self._latest_raw_bgr.copy()
-        if raw is None:
-            st = self.sessions.get_state()
-            src_mode = "adult_photo" if st.source_mode == "webcam" else st.source_mode
-            raw = self._get_static_frame(src_mode)
-        return analyze_user_tone(raw)
-
-    def get_recommendations(
-        self,
-        *,
-        top_id: str | None = None,
-        bottom_id: str | None = None,
-        category: str | None = None,
-        occasion: str = "all",
-        hd_only: bool = True,
-        limit: int = 6,
-    ) -> dict[str, Any]:
-        st = self.sessions.get_state()
-        eff_top = top_id if top_id is not None else st.top_id
-        eff_bottom = bottom_id if bottom_id is not None else st.bottom_id
-        eff_cat = category if category is not None else st.filter_category
-        return self.recommender.recommend_complementary(
-            active_top_id=eff_top,
-            active_bottom_id=eff_bottom,
-            category=eff_cat,
-            occasion=occasion,
-            hd_only=hd_only,
-            limit=limit,
-            body_profile=st.body_profile,
-            user_tone=self._current_user_tone(),
-        )
-
-    def get_outfit_recommendations(
-        self,
-        *,
-        category: str | None = None,
-        occasion: str = "all",
-        color: str | None = None,
-        hd_only: bool = True,
-        limit: int = 5,
-    ) -> dict[str, Any]:
-        st = self.sessions.get_state()
-        eff_cat = category if category is not None else st.filter_category
-        return self.recommender.recommend_outfits(
-            category=eff_cat,
-            occasion=occasion,
-            preferred_color=color,
-            hd_only=hd_only,
-            limit=limit,
-            body_profile=st.body_profile,
-            user_tone=self._current_user_tone(),
-        )
-
-    def get_similar_garments(self, product_id: str, *, hd_only: bool = False, limit: int = 6) -> dict[str, Any]:
-        return self.recommender.recommend_similar(product_id, hd_only=hd_only, limit=limit)
-
-    def apply_recommended_outfit(
-        self,
-        *,
-        top_id: str | None = None,
-        bottom_id: str | None = None,
-        category: str | None = None,
-        occasion: str = "all",
-        hd_only: bool = True,
-    ) -> dict[str, Any]:
-        """Apply an explicit recommended outfit or auto-select the #1 personalized outfit."""
-        chosen_outfit: dict[str, Any] | None = None
-        if not top_id and not bottom_id:
-            rec = self.get_outfit_recommendations(
-                category=category, occasion=occasion, hd_only=hd_only, limit=1
-            )
-            outfits = rec.get("outfits", [])
-            if not outfits and hd_only:
-                rec = self.get_outfit_recommendations(
-                    category=category, occasion=occasion, hd_only=False, limit=1
-                )
-                outfits = rec.get("outfits", [])
-            if outfits:
-                chosen_outfit = outfits[0]
-                top_id = chosen_outfit["top"]["product_id"]
-                bottom_id = chosen_outfit["bottom"]["product_id"]
-
-        state = self.select_garment(top_id=top_id, bottom_id=bottom_id)
-        return {"applied_outfit": chosen_outfit, "state": state}
-
-    # ---- Voice Command Execution ----
-
     def execute_voice_command(self, transcript: str) -> dict[str, Any]:
         """Parse and execute a spoken English or Arabic command on the live session."""
         act = self.voice.parse_command(transcript)
         snapshot_info = None
-        recommended_info = None
         if act.action == "next":
             self.step_garment(+1)
         elif act.action == "prev":
@@ -714,12 +411,6 @@ class LiveMirrorService:
         elif act.action == "set_color":
             self.sessions.update(filter_color=act.params["color"])
             self.step_garment(+1)
-        elif act.action == "recommend_outfit":
-            st = self.sessions.get_state()
-            cat = None if st.filter_category == "All" else st.filter_category
-            if not cat and st.source_mode == "kids_photo":
-                cat = "Boys"
-            recommended_info = self.apply_recommended_outfit(category=cat, hd_only=st.filter_hd_only).get("applied_outfit")
         elif act.action == "snapshot":
             snapshot_info = self.capture_snapshot()
 
@@ -731,78 +422,35 @@ class LiveMirrorService:
             "voice_action": act.to_dict(),
             "state": state,
             "snapshot": snapshot_info,
-            "recommendation": recommended_info,
-        }
-
-    # ---- System & Diagnostics Info ----
-
-    def get_system_info(self) -> dict[str, Any]:
-        """Report hardware, MediaPipe weights, neural checkpoints, and catalog availability."""
-        root = Path(self.config.project_root)
-        pretrained = root / "Models" / "pretrained"
-        checkpoints = root / "Models" / "checkpoints"
-
-        pretrained_files = {
-            "selfie_segmenter": (pretrained / "selfie_segmenter.tflite").is_file(),
-            "selfie_multiclass": (pretrained / "selfie_multiclass_256x256.tflite").is_file(),
-            "pose_landmarker_full": (pretrained / "pose_landmarker_full.task").is_file(),
-        }
-        refiner_ckpt = (checkpoints / "tryon_refiner_best.pt").is_file()
-
-        cuda_info: dict[str, Any] = {"cuda_available": False, "gpu_name": "CPU"}
-        try:
-            import torch
-
-            if torch.cuda.is_available():
-                props = torch.cuda.get_device_properties(0)
-                cuda_info = {
-                    "cuda_available": True,
-                    "gpu_name": str(props.name),
-                    "total_vram_gb": round(props.total_memory / (1024.0**3), 2),
-                }
-        except Exception:
-            pass
-
-        eng_status = self._engine.get_status() if self._engine is not None else {}
-        catalog_total = len(self.engine.loader.list_items(hd_only=False))
-        catalog_hd = len(self.engine.loader.list_items(hd_only=True))
-        st = self.sessions.snapshot()
-        return {
-            "python_version": sys.version.split()[0],
-            "engine_initialized": self._engine is not None,
-            "engine_status": eng_status,
-            "hardware": cuda_info,
-            "models": {
-                "pretrained": pretrained_files,
-                "tryon_refiner_checkpoint": refiner_ckpt,
-            },
-            "catalog": {
-                "total_items": catalog_total,
-                "hd_studio_items": catalog_hd,
-                "custom_garments": len(self._custom_garments),
-            },
-            "snapshots_count": len(self.display.list_snapshots(limit=100)),
-            "session": st,
         }
 
     # ---- Frame Production & MJPEG Streaming ----
 
-    def _publish_frame(self, bgr: np.ndarray, raw_bgr: np.ndarray | None = None) -> None:
+    def _publish_frame(self, bgr: np.ndarray) -> None:
         ok, buf = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), int(self.config.jpeg_quality)])
         if not ok:
             return
         jpg = buf.tobytes()
         with self._frame_cond:
             self._latest_bgr = bgr
-            if raw_bgr is not None:
-                self._latest_raw_bgr = raw_bgr
             self._latest_jpeg = jpg
             self._frame_seq += 1
             self._frame_cond.notify_all()
 
-    def _record_engine_telemetry(self, out: Any) -> None:
-        eng_st = self.engine.get_status() if self._engine is not None else {}
-        ai_err = eng_st.get("ai_error")
+    def render_once_sync(self) -> Any:
+        """Render a single synchronous frame for tests or immediate first-paint preview."""
+        st = self.sessions.get_state()
+        src_mode = "adult_photo" if st.source_mode == "webcam" and self._cam is None else st.source_mode
+        frame_bgr = self._get_static_frame(src_mode)
+        out = self.engine.process_frame(
+            frame_bgr,
+            top_id=st.top_id,
+            bottom_id=st.bottom_id,
+            live_mode=False,
+            use_ai=(st.render_mode == "ai"),
+            view_mode=st.view_mode,
+            split_ratio=st.split_ratio,
+        )
         self.sessions.update_telemetry(
             person_detected=out.person_detected,
             active_engine_mode=out.active_mode,
@@ -812,27 +460,8 @@ class LiveMirrorService:
             total_latency_ms=out.total_latency_ms,
             peak_vram_mb=out.peak_vram_mb,
             stage_timings_ms=out.stage_timings_ms,
-            body_profile=out.metadata.get("body_profile", {}),
-            ai_available=(ai_err is None and bool(eng_st.get("ai_enabled", True))),
-            ai_error=ai_err,
         )
-
-    def render_once_sync(self) -> Any:
-        """Render a single synchronous frame for tests or immediate first-paint preview."""
-        st = self.sessions.get_state()
-        src_mode = "adult_photo" if st.source_mode == "webcam" and self._cam is None else st.source_mode
-        frame_bgr = self._get_static_frame(src_mode)
-        out = self.engine.process_frame(
-            frame_bgr,
-            top_id=self._resolve_garment_ref(st.top_id),
-            bottom_id=self._resolve_garment_ref(st.bottom_id),
-            live_mode=False,
-            use_ai=(st.render_mode == "ai"),
-            view_mode=st.view_mode,
-            split_ratio=st.split_ratio,
-        )
-        self._record_engine_telemetry(out)
-        self._publish_frame(out.output_bgr, raw_bgr=frame_bgr)
+        self._publish_frame(out.output_bgr)
         return out
 
     def get_latest_jpeg(self) -> bytes:
@@ -844,40 +473,28 @@ class LiveMirrorService:
             assert self._latest_jpeg is not None
             return self._latest_jpeg
 
-    def get_frame_seq(self) -> int:
-        with self._frame_lock:
-            return self._frame_seq
-
-    def wait_for_next_jpeg(self, last_seq: int, timeout: float = 0.35) -> tuple[int, bytes | None]:
-        """Block briefly on condition variable until a new frame sequence arrives or timeout expires."""
-        with self._frame_cond:
-            self._frame_cond.wait_for(
-                lambda: self._frame_seq != last_seq or self._stop_flag,
-                timeout=timeout,
-            )
-            if self._stop_flag or self._frame_seq == last_seq or self._latest_jpeg is None:
-                return last_seq, None
-            return self._frame_seq, self._latest_jpeg
-
     def iter_mjpeg_frames(self):
-        """Blocking MJPEG generator that terminates cleanly when mirror stops or service closes."""
+        """Blocking generator yielding MJPEG multipart chunks cleanly for StreamingResponse."""
+        last_seq = -1
+        # Always send an immediate initial frame so <img> renders instantaneously
         first_jpg = self.get_latest_jpeg()
-        last_seq = self.get_frame_seq()
+        with self._frame_lock:
+            last_seq = self._frame_seq
         yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + first_jpg + b"\r\n"
 
-        idle_cycles = 0
         while not self._stop_flag:
-            new_seq, jpg = self.wait_for_next_jpeg(last_seq, timeout=0.35)
-            if self._stop_flag:
-                break
-            if jpg is not None:
-                last_seq = new_seq
-                idle_cycles = 0
-                yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpg + b"\r\n"
-            elif not self.sessions.get_state().mirror_running:
-                idle_cycles += 1
-                if idle_cycles >= 3:
+            with self._frame_cond:
+                self._frame_cond.wait_for(
+                    lambda: self._frame_seq != last_seq or self._stop_flag,
+                    timeout=0.5,
+                )
+                if self._stop_flag:
                     break
+                if self._frame_seq == last_seq or self._latest_jpeg is None:
+                    continue
+                jpg = self._latest_jpeg
+                last_seq = self._frame_seq
+            yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpg + b"\r\n"
 
     def _worker_loop(self) -> None:
         min_frame_dt = 1.0 / max(1.0, float(self.config.target_stream_fps))
@@ -907,15 +524,24 @@ class LiveMirrorService:
                         continue
                     out = self.engine.process_frame(
                         raw_bgr,
-                        top_id=self._resolve_garment_ref(st.top_id),
-                        bottom_id=self._resolve_garment_ref(st.bottom_id),
+                        top_id=st.top_id,
+                        bottom_id=st.bottom_id,
                         live_mode=True,
                         use_ai=(st.render_mode == "ai"),
                         view_mode=st.view_mode,
                         split_ratio=st.split_ratio,
                     )
-                    self._record_engine_telemetry(out)
-                    self._publish_frame(out.output_bgr, raw_bgr=raw_bgr)
+                    self.sessions.update_telemetry(
+                        person_detected=out.person_detected,
+                        active_engine_mode=out.active_mode,
+                        device_used=out.device_used,
+                        precision_used=out.precision_used,
+                        live_fps=out.live_fps,
+                        total_latency_ms=out.total_latency_ms,
+                        peak_vram_mb=out.peak_vram_mb,
+                        stage_timings_ms=out.stage_timings_ms,
+                    )
+                    self._publish_frame(out.output_bgr)
                 except Exception as exc:
                     self.sessions.update(camera_error=f"Frame processing warning: {exc}")
                     time.sleep(0.1)
@@ -924,6 +550,7 @@ class LiveMirrorService:
                 if elapsed < min_frame_dt:
                     time.sleep(min_frame_dt - elapsed)
             else:
+                # Static Studio / Uploaded photo: render ONLY when state changes (0% idle GPU!)
                 self._release_camera()
                 render_key = (
                     st.source_mode,
@@ -939,15 +566,24 @@ class LiveMirrorService:
                         src_bgr = self._get_static_frame(st.source_mode)
                         out = self.engine.process_frame(
                             src_bgr,
-                            top_id=self._resolve_garment_ref(st.top_id),
-                            bottom_id=self._resolve_garment_ref(st.bottom_id),
+                            top_id=st.top_id,
+                            bottom_id=st.bottom_id,
                             live_mode=False,
                             use_ai=(st.render_mode == "ai"),
                             view_mode=st.view_mode,
                             split_ratio=st.split_ratio,
                         )
-                        self._record_engine_telemetry(out)
-                        self._publish_frame(out.output_bgr, raw_bgr=src_bgr)
+                        self.sessions.update_telemetry(
+                            person_detected=out.person_detected,
+                            active_engine_mode=out.active_mode,
+                            device_used=out.device_used,
+                            precision_used=out.precision_used,
+                            live_fps=out.live_fps,
+                            total_latency_ms=out.total_latency_ms,
+                            peak_vram_mb=out.peak_vram_mb,
+                            stage_timings_ms=out.stage_timings_ms,
+                        )
+                        self._publish_frame(out.output_bgr)
                         self._last_static_render_key = render_key
                     except Exception as exc:
                         self.sessions.update(camera_error=f"Static render error: {exc}")

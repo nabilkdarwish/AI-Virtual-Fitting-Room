@@ -8,30 +8,27 @@
 ---
 
 ## 🎯 وظيفتك باختصار
-1. تشغيل خادم **FastAPI** الموحد لعرض البث المباشر (MJPEG + WebSocket) وواجهات الـ REST الكاملة.
-2. تفعيل تصفح وبحث الكتالوج (`Men`, `Women`, `Boys`, `Girls`) مع دعم رفع قطع ملابس وصور شخصية مخصصة.
-3. بناء محرك **ترشيح الأزياء الشخصي (Personalized Fashion Recommendations)** لاقتراح القطع والأطقم المتناسقة لونياً وشخصياً.
-4. تفعيل الأوامر الصوتية ثنائية اللغة (عربي مصري + إنجليزي) عبر المايكروفون والباك إند.
-5. دعم أوضاع العرض المتعددة على شاشة اللابتوب (`mirror`, `split`, `side_by_side`, `hologram` ووضع `fullscreen`).
-6. ربط الباك إند والواجهة مباشرة بمحرك التلبيس [`04_Virtual_TryOn.VirtualTryOnEngine`](../04_Virtual_TryOn/tryon_engine.py).
+1. تطوير واجهة التطبيق التفاعلية (باستخدام **Streamlit** الموجود في `frontend/app.py` أو الـ Web UI) لعرض الفيديو المباشر وكتالوج الملابس جنباً إلى جنب.
+2. تفعيل تصفح واختيار الملابس بسهولة (رجالي، حريمي، أولاد، بنات) مع استرجاع الميتاداتا من الكتالوج.
+3. تفعيل الأوامر الصوتية (Voice Control) عبر مايك اللابتوب (مثل: "Next", "Change Color", "Try Outfit").
+4. وضع التحكم في نمط العرض (Display Mode): نمط مقسم (كاميرا بجانب الكتالوج) أو نمط مرآة كاملة (Full Mirror View).
+5. ربط واجهة العرض بمحرك التلبيس عند **نبيل** وباقي الفريق.
 
 ---
 
-## 📂 ملفات الموديول:
+## 📂 ملفاتك والمطلوب فيها:
 
 ### 1. في مجلد الواجهة (`frontend/`):
-- `index.html`, `src/app.js`, `src/services/api.js`, `src/services/voice.js`, `src/styles/app.css`: واجهة الويب التفاعلية.
+- `app.py`: تطبيق Streamlit الرئيسي؛ يقوم بتحميل الكتالوج وعرض الملابس وفتح بث الكاميرا وتطبيق القياس الافتراضي في واجهة عصرية وسهلة.
 
 ### 2. في مجلد الباك إند (`backend/`):
-- `main.py`: نقطة انطلاق خادم FastAPI وCORS وتقديم الملفات الثابتة.
-- `api_routes.py`: مسارات الكتالوج، الجلسة، رفع الصور والملابس المخصصة، الترشيحات، اللقطات، البث المباشر، وWebSocket.
-- `stream_service.py`: خدمة الكاميرا والصور الثابتة والمرفوعة والمربوطة مباشرة بـ `VirtualTryOnEngine`.
-- `recommendation_engine.py`: محرك ترشيح الملابس والأطقم الشخصية بناءً على تناغم الألوان والمناسبة و`body_profile`.
-- `websocket_manager.py`: إدارة الاتصال المباشر لبث حالة الجلسة ومقاييس الأداء اللحظية.
-- `session_manager.py`: إدارة حالة الجلسة النشطة (`Top + Bottom`), أوضاع العرض، والفلاتر.
-- `voice_controller.py`: مترجم الأوامر الصوتية بالعربي المصري والإنجليزي مع مطابقة حدود الكلمات.
-- `display_controller.py`: إدارة أوضاع العرض وحفظ/حذف لقطات الـ Lookbook.
-- `application_config.py`: إعدادات السيرفر والكاميرا والمسارات.
+- `main.py`: نقطة انطلاق خادم الـ API في حالة الرغبة في فصل الواجهة عن الباك إند.
+- `api_routes.py`: مسارات جلب الكتالوج وتفاصيل القطع.
+- `websocket_manager.py`: إدارة الاتصال المباشر لبث إحداثيات النقاط وحالات التغيير.
+- `session_manager.py`: إدارة جلسة المستخدم الحالية والقطعة المختارة.
+- `voice_controller.py`: التقاط الأوامر الصوتية من المايكروفون وترجمتها لأوامر تطبيقية.
+- `display_controller.py`: ضبط أبعاد نافذة العرض ونمط الـ Fullscreen على شاشة اللابتوب.
+- `application_config.py`: إعدادات التطبيق والمنافذ والمسارات.
 
 ---
 
@@ -50,25 +47,22 @@
 
 ---
 
-## ✅ حالة التنفيذ والتشغيل المباشر (Backend مكتمل وجاهز للاختبار)
+## ✅ حالة التنفيذ والتشغيل المباشر (100% مكتمل ومربوط بالمشروع كله)
 
 - ✅ `backend/application_config.py`: إعدادات السيرفر والكاميرا والمسارات.
-- ✅ `backend/session_manager.py`: إدارة جلسة المستخدم والطقم النشط (`Top + Bottom`) وفلاتر الكتالوج و`body_profile`.
-- ✅ `backend/display_controller.py`: أوضاع عرض شاشة اللابتوب (بما فيها `hologram`) وحفظ وحذف لقطات Lookbook.
-- ✅ `backend/recommendation_engine.py`: محرك ترشيح الملابس والأطقم الشخصية وتناغم الألوان واستخراج ألوان قطع الاستوديو تلقائياً.
-- ✅ `backend/voice_controller.py`: مترجم الأوامر الصوتية (إنجليزي + عربي مصري) مع أوامر الترشيح والهولوجرام.
+- ✅ `backend/session_manager.py`: إدارة جلسة المستخدم والطقم النشط (`Top + Bottom`) وفلاتر الكتالوج.
+- ✅ `backend/display_controller.py`: أوضاع عرض شاشة اللابتوب وحفظ لقطات Lookbook.
+- ✅ `backend/voice_controller.py`: مترجم الأوامر الصوتية (إنجليزي + عربي).
 - ✅ `backend/websocket_manager.py`: بث فوري للحالة ومقاييس الأداء (`FPS / Latency / VRAM`).
-- ✅ `backend/stream_service.py`: خدمة بث الكاميرا والصور الثابتة ورفع الصور الشخصية والملابس المخصصة المربوطة بـ `04_Virtual_TryOn.VirtualTryOnEngine`.
-- ✅ `backend/api_routes.py` & `backend/main.py`: واجهات REST + MJPEG Stream + WebSocket + Swagger Docs (`/docs`).
-- ✅ `run_app.py` & `../run.py`: تشغيل بضغطة واحدة (**Run ▶️**) — يدعم `--docs` لاختبار الـ APIs و`--check` للتحقق التلقائي!
+- ✅ `backend/stream_service.py`: خدمة بث الكاميرا والصور الثابتة ورفع الصور المربوطة مباشرة بـ `04_Virtual_TryOn.VirtualTryOnEngine`.
+- ✅ `backend/api_routes.py` & `backend/main.py`: واجهات REST + MJPEG Stream + WebSocket.
+- ✅ `frontend/`: واجهة **Atelier Virtual Fitting Studio** (كاميرا لايف، صور رجالي وأطفال، رفع صورة، مقارنة Split/Side-by-Side، ملء الشاشة، طقم كامل، وفلاتر الفئة والنوع واللون).
+- ✅ `run_app.py`: تشغيل بضغطة واحدة (**Run ▶️** في VS Code) — يشغّل السيرفر ويفتح المتصفح تلقائيًا على `http://127.0.0.1:8000`!
 
-### ▶️ طريقة التشغيل والاختبار:
+### ▶️ طريقة التشغيل:
+افتح `05_Frontend_Backend/run_app.py` واضغط **Run ▶️** (أو شغّل):
 ```bash
-# تشغيل الباك إند وفتح صفحة Swagger UI (/docs) لاختبار كل الـ APIs قبل الفرونت:
-python run.py --docs
-
-# أو التحقق الآلي من الباك إند والموديلات والترشيحات:
-python run.py --check
+python 05_Frontend_Backend/run_app.py
 ```
 
 ### 🧪 تشغيل الاختبارات:

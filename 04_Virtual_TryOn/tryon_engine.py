@@ -242,13 +242,9 @@ class VirtualTryOnEngine:
             return None
         if self._ai_model is None and self._ai_load_error is None:
             try:
-                model = self._ai_mod.TryOnRefinerVTONModel(device=self._device_pref)
-                # Eagerly validate checkpoint availability so missing weights trigger clean fallback
-                _ = model.handle
-                self._ai_model = model
+                self._ai_model = self._ai_mod.TryOnRefinerVTONModel(device=self._device_pref)
             except Exception as exc:
                 self._ai_load_error = str(exc)
-                self._ai_model = None
         return self._ai_model
 
     # ---- Catalog & Session Management (for demos & 05_Frontend_Backend) ----
@@ -429,14 +425,9 @@ class VirtualTryOnEngine:
         t_r0 = time.perf_counter()
         ai_model = self._get_ai_model() if use_ai else None
         if ai_model is not None:
-            try:
-                req = self._ai_mod.TryOnInferenceRequest.from_handoff(bundle.to_dict())
-                ai_res = ai_model.infer(req)
-                layer = self.renderer.refine_ai_output(ai_res, bundle)
-            except Exception as exc:
-                self._ai_load_error = str(exc)
-                self._ai_model = None
-                layer = self.renderer.render_geometric_fallback(bundle)
+            req = self._ai_mod.TryOnInferenceRequest.from_handoff(bundle.to_dict())
+            ai_res = ai_model.infer(req)
+            layer = self.renderer.refine_ai_output(ai_res, bundle)
         else:
             layer = self.renderer.render_geometric_fallback(bundle)
         render_ms = (time.perf_counter() - t_r0) * 1000.0
@@ -664,7 +655,6 @@ class VirtualTryOnEngine:
                 metadata={
                     "view_mode": view_mode,
                     "garment_structure": ip_out.get("garment_structure"),
-                    "body_profile": ip_out.get("body_profile", {}),
                 },
             )
 

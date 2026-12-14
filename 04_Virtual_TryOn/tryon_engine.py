@@ -279,6 +279,10 @@ class VirtualTryOnEngine:
                 self._active_bottom_id = None
             else:
                 loaded = self.loader.load(garment)
+                if loaded.clothing_type == "Other":
+                    raise ValueError(
+                        "This catalog item is a set or accessory and cannot be fitted as a single garment."
+                    )
                 pid = str(loaded.metadata.get("product_id", garment))
                 if loaded.clothing_type == "Bottoms":
                     self._active_top_id = None
@@ -295,6 +299,14 @@ class VirtualTryOnEngine:
     ) -> None:
         """Select a single item or a simultaneous full outfit (Top + Bottom)."""
         with self._lock:
+            top = self.loader.load(top_id) if top_id is not None else None
+            bottom = self.loader.load(bottom_id) if bottom_id is not None else None
+            if top is not None and top.clothing_type not in {"Tops", "Dresses"}:
+                raise ValueError(f"{top_id} is {top.clothing_type}; only Tops or Dresses fit the top slot.")
+            if bottom is not None and bottom.clothing_type != "Bottoms":
+                raise ValueError(f"{bottom_id} is {bottom.clothing_type}; only Bottoms fit the bottom slot.")
+            if top is not None and top.clothing_type == "Dresses" and bottom is not None:
+                raise ValueError("A Dress is a full-body garment and cannot be combined with Bottoms.")
             self._active_top_id = top_id
             self._active_bottom_id = bottom_id
             self.reset_session()
@@ -341,6 +353,7 @@ class VirtualTryOnEngine:
                 "agnostic_mask": empty,
                 "upper_agnostic_mask": empty,
                 "lower_agnostic_mask": empty,
+                "full_agnostic_mask": empty,
                 "preserve_mask": empty,
                 "person_mask": empty,
                 "keypoints_resized": kp_resized,
@@ -361,6 +374,7 @@ class VirtualTryOnEngine:
         ag_mask = _rs("agnostic_mask")
         up_mask = _rs("upper_agnostic_mask")
         lo_mask = _rs("lower_agnostic_mask")
+        full_mask = _rs("full_agnostic_mask")
         pr_mask = _rs("preserve_mask")
         pe_mask = _rs("person_mask")
         ag_img = self._ip_mod.create_agnostic_image(resized_frame, ag_mask)
@@ -378,6 +392,7 @@ class VirtualTryOnEngine:
             "agnostic_mask": ag_mask,
             "upper_agnostic_mask": up_mask,
             "lower_agnostic_mask": lo_mask,
+            "full_agnostic_mask": full_mask,
             "preserve_mask": pr_mask,
             "person_mask": pe_mask,
             "keypoints_resized": kp_resized,
@@ -403,8 +418,16 @@ class VirtualTryOnEngine:
         slot_ip = dict(ip_out)
         if garment.clothing_type == "Bottoms" and "lower_agnostic_mask" in ip_out:
             slot_ip["agnostic_mask"] = ip_out["lower_agnostic_mask"]
-        elif garment.clothing_type != "Bottoms" and "upper_agnostic_mask" in ip_out:
+        elif garment.clothing_type == "Dresses" and "full_agnostic_mask" in ip_out:
+            slot_ip["agnostic_mask"] = ip_out["full_agnostic_mask"]
+        elif garment.clothing_type == "Tops" and "upper_agnostic_mask" in ip_out:
             slot_ip["agnostic_mask"] = ip_out["upper_agnostic_mask"]
+
+        # Keep the inpainting image aligned with the slot-specific mask selected above.
+        if "agnostic_mask" in slot_ip and slot_ip.get("processed_frame") is not None:
+            slot_ip["clothing_agnostic_image"] = self._ip_mod.create_agnostic_image(
+                slot_ip["processed_frame"], slot_ip["agnostic_mask"]
+            )
 
         if base_person_override is not None:
             slot_ip["processed_frame"] = base_person_override
@@ -438,6 +461,7 @@ class VirtualTryOnEngine:
         frame_bgr: np.ndarray,
         *,
         garment_id: str | Path | GarmentItem | None = None,
+        clothing_type: str | None = None,
         top_id: str | Path | GarmentItem | None = None,
         bottom_id: str | Path | GarmentItem | None = None,
         live_mode: bool = True,
@@ -457,7 +481,11 @@ class VirtualTryOnEngine:
             eff_top: LoadedGarment | None = None
             eff_bottom: LoadedGarment | None = None
             if garment_id is not None:
-                loaded = self.loader.load(garment_id)
+                loaded = self.loader.load(garment_id, clothing_type=clothing_type)
+                if loaded.clothing_type == "Other":
+                    raise ValueError(
+                        "This catalog item is a set or accessory and cannot be fitted as a single garment."
+                    )
                 if loaded.clothing_type == "Bottoms":
                     eff_bottom = loaded
                 else:
@@ -469,6 +497,13 @@ class VirtualTryOnEngine:
                     eff_top = self.loader.load(t_sel)
                 if b_sel is not None:
                     eff_bottom = self.loader.load(b_sel)
+
+            if eff_top is not None and eff_top.clothing_type not in {"Tops", "Dresses"}:
+                raise ValueError(f"Selected top is {eff_top.clothing_type}; only Tops or Dresses can use that slot.")
+            if eff_bottom is not None and eff_bottom.clothing_type != "Bottoms":
+                raise ValueError(f"Selected bottom is {eff_bottom.clothing_type}; only Bottoms can use that slot.")
+            if eff_top is not None and eff_top.clothing_type == "Dresses" and eff_bottom is not None:
+                raise ValueError("A Dress is a full-body garment and cannot be combined with Bottoms.")
 
             # 1. Stage 01 — Computer Vision (Human Detection + Pose + Tracking)
             t_cv0 = time.perf_counter()
@@ -513,7 +548,12 @@ class VirtualTryOnEngine:
 
             # 2. Stage 02 — Image Processing (Async 256x256 in live mode, Cached Sync 512x512 on static photos)
             t_ip0 = time.perf_counter()
-            primary_ctype = "Bottoms" if (eff_bottom is not None and eff_top is None) else "Tops"
+            if eff_bottom is not None and eff_top is None:
+                primary_ctype = "Bottoms"
+            elif eff_top is not None and eff_bottom is None:
+                primary_ctype = eff_top.clothing_type
+            else:
+                primary_ctype = "Tops"
             if live_mode:
                 if self._ip_worker.get_latest() is None or self._last_live_ctype != primary_ctype:
                     self._mask_stabilizer.reset()

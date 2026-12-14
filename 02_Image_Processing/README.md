@@ -38,6 +38,8 @@
 7. `mask_generation.py`: إنشاء `clothing_agnostic_image` وتوفير الدالة الموحدة `process_frame(frame, keypoints_dict)` و`ImageProcessingPipeline`.
 8. `download_models.py`: تحميل أوزان `.tflite` تلقائياً داخل `Models/pretrained/`.
 9. `evaluate_experiments.py`: سكريبت التجارب العلمية لحساب مقاييس `PSNR`, `SSIM`, `IoU`, `Dice Score`, `Accuracy` وزمن التنفيذ وتوليد صور المقارنة داخل `experiments/`.
+
+> **قابلية إعادة إنتاج النتائج:** ملف `experiments/metrics_summary.json` يسجل تقييمًا على 8 عينات. مجموعة الصور والأقنعة المرجعية المطابقة لهذه النتائج غير موجودة كاملة في نسخة `Dataset/Samples` الحالية؛ لذلك اعتبروا الأرقام المحفوظة نتائج تاريخية، ولا تستخدموها كتقييم قابل لإعادة الإنتاج قبل استعادة العينات والأقنعة نفسها.
 10. `run_custom_images.py`: سكريبت تشغيل سريع لاختبار أي مجلد صور محفوظة لديك (`--input-dir`) وتوليد لوحات المقارنة والماسكات وتقارير `CSV/JSON`.
 11. `__init__.py`: تصدير الواجهة الرسمية الموحّدة لكل المراحل الخمس لسهولة الربط مع الفريق.
 12. `tests/`: اختبارات الوحدة والتكامل (`test_preprocessing.py`, `test_segmentation.py`).

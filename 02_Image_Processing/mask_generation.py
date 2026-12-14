@@ -226,7 +226,7 @@ class ImageProcessingPipeline:
         )
 
         active_target = clothing_out["active_target"]
-        if active_target == "full" and structure == "one_piece":
+        if active_target == "full":
             active_clothing = full_refined
             agnostic_mask = full_agnostic_mask
             agnostic_alpha = full_agnostic_alpha
@@ -377,7 +377,7 @@ def resolve_target_part_from_catalog(
     catalog_clothing_type: str | None,
     default_target: str = "auto",
 ) -> str:
-    """Map catalog category names (Tops, Bottoms, Dresses) to target_part."""
+    """Map catalog types to a target; catalog_full explicitly replaces both outfit slots."""
     if not catalog_clothing_type:
         return default_target
     key = catalog_clothing_type.strip().casefold()
@@ -416,7 +416,7 @@ def resolve_target_part_from_catalog(
         "jumpsuit",
         "full",
     }:
-        return "full"
+        return "catalog_full"
     return default_target
 
 

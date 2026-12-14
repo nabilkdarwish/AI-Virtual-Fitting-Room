@@ -18,9 +18,9 @@
 | :--- | :--- | :--- | :--- |
 | **1. يوسف** | [`01_Computer_Vision/`](./01_Computer_Vision/) | **كاميرا اللابتوب وتتبع الجسم**: التقاط فيديو اللابتوب، قلب الإطار كمرآة، استخراج 33 نقطة للجسم (Pose)، وتنعيم الحركة (EMA / One-Euro). | ✅ مكتمل ومختبر |
 | **2. محمد متولي** | [`02_Image_Processing/`](./02_Image_Processing/) | **معالجة الصورة والعزل**: ضبط الإضاءة (CLAHE)، العزل متعدد الفئات (MediaPipe Multiclass/Binary)، حماية الوجه والشعر واليدين (`preserve_mask`)، وتوليد قناع الملابس (`agnostic_mask`). | ✅ مكتمل ومختبر |
-| **3. محمد علاء** | [`03_AI_Models/`](./03_AI_Models/) | **موديلات الذكاء الاصطناعي**: تكامل موديل **CatVTON Diffusion** (مع Fallback تلقائي على CPU)، أبحاث مقارنة الموديلات، وحساب مقاييس الجودة (PSNR / SSIM). | ✅ مكتمل ومختبر |
+| **3. محمد علاء** | [`03_AI_Models/`](./03_AI_Models/) | **موديل تحسين نتيجة التلبيس**: `TryOnRefinerUNet` مع وضع هندسي سريع، وأدوات تقييم ومقارنة. | ✅ مكتمل |
 | **4. نبيل (Leader)** | [`04_Virtual_TryOn/`](./04_Virtual_TryOn/) | **محرك التلبيس والتكامل الرئيسي**: تحميل وعزل الملابس (بما في ذلك إزالة الموديل البشري من صور الكتالوج)، محاذاة الجسم، التشويه الهندسي (TPS / Perspective / Affine)، الإضاءة والتظليل ثلاثي الأبعاد، الدمج مع حماية الوجه واليدين، وربط كل الموديولات في `TryOnEngine`. | ✅ مكتمل ومختبر |
-| **5. نور** | [`05_Frontend_Backend/`](./05_Frontend_Backend/) | **الواجهة والعرض على اللابتوب**: واجهة التطبيق التفاعلية (`frontend/app.py` بـ Streamlit)، تصفح وبحث الكتالوج، Live Mirror، والباك إند والأوامر الصوتية. | 🟡 الواجهة مكتملة / الباك إند قيد الاستكمال |
+| **5. نور** | [`05_Frontend_Backend/`](./05_Frontend_Backend/) | **الواجهة والعرض على اللابتوب**: واجهة ويب في `frontend/`، وخادم FastAPI لبث المرآة والكتالوج والأوامر الصوتية. | ✅ مكتمل |
 
 ---
 
@@ -45,7 +45,7 @@
        │
        ▼
 4. 05_Frontend_Backend (نور)
-   - عرض النتيجة لايف في واجهة Streamlit مع الكتالوج، معاينة الـ Pose Skeleton، وتحميل النتيجة PNG.
+   - عرض المرآة والكتالوج في واجهة الويب التي يخدمها FastAPI.
 ```
 
 ---
@@ -55,16 +55,15 @@
 ```text
 AI-Virtual-Fitting-Room/
 ├── README.md                  # دليل المشروع الرئيسي
-├── run.py                     # مشغّل بضغطة واحدة (واجهة الويب / كاميرا OpenCV / تجربة صورة)
+├── 05_Frontend_Backend/run_app.py # مشغّل واجهة الويب
 ├── requirements.txt           # المكتبات المطلوبة للمشروع
 ├── 01_Computer_Vision/        # شغل يوسف (كاميرا اللابتوب وتتبع وضعية الجسم)
 ├── 02_Image_Processing/       # شغل محمد متولي (العزل وتوليد الأقنعة + download_models.py)
-├── 03_AI_Models/              # شغل محمد علاء (CatVTON + مقاييس PSNR/SSIM + نوتبوك البحث)
+├── 03_AI_Models/              # شغل محمد علاء (TryOnRefinerUNet + أدوات التقييم)
 ├── 04_Virtual_TryOn/          # شغل نبيل (محرك التلبيس الكامل وربط البايبلاين)
-├── 05_Frontend_Backend/       # شغل نور (واجهة Streamlit + مجلد backend)
+├── 05_Frontend_Backend/       # شغل نور (واجهة HTML/JS + FastAPI backend)
 ├── Dataset/                   # بيانات الكتالوج (Catalog metadata & instructions)
 ├── Models/pretrained/         # موديلات MediaPipe المحمّلة محلياً (مُستثناة من Git)
-├── Tests/                     # اختبارات الوحدة والتكامل والنظام الكامل (Unit / Integration / System)
 ├── Hardware/                  # متطلبات اللابتوب والكاميرا
 └── Documentation/             # التقارير والتوثيق البحثي
 ```
@@ -84,21 +83,15 @@ python 02_Image_Processing/download_models.py
 ```
 *(يقوم تلقائياً بتحميل `selfie_segmenter.tflite` و `selfie_multiclass_256x256.tflite` و `pose_landmarker_full.task` داخل `Models/pretrained/`).*
 
-### 3. تشغيل المشروع (3 طرق سهلة عبر `run.py`)
+### 3. تشغيل واجهة المشروع
 ```bash
-# 1) تشغيل واجهة الويب الكاملة (Streamlit Virtual Fitting Room) على http://localhost:8501
-python run.py
-
-# 2) تشغيل المرآة اللايف مباشرة عبر نافذة OpenCV (بدون متصفح — اضغط Q للإغلاق)
-python run.py --webcam
-
-# 3) تجربة سريعة على صورة شخصية + صورة قطعة ملابس من سطر الأوامر
-python run.py --photo person.jpg --garment shirt.jpg --out result.png
+python 05_Frontend_Backend/run_app.py
 ```
+يفتح التطبيق على `http://127.0.0.1:8000`. استخدم `--no-browser` لمنع فتح المتصفح تلقائيًا.
 
 > **ملاحظة حول أوضاع التشغيل والأداء:**
-> - **`Fast Real-Time Warp (04)` (الوضع الافتراضي والمُوصى به للابتوب):** يعمل بسلاسة في الوقت الفعلي على أي معالج CPU (بدون الحاجة لكارت شاشة كبير) ويجمع بين Pose + TPS Warping + 3D Shading + Occlusion.
-> - **`AI Model (03_AI_Models)` (CatVTON Diffusion):** يتطلب كارت شاشة **≥8 GB VRAM** (مثل NVIDIA T4 على Google Colab). على الأجهزة ذات 4 GB VRAM أو CPU، ينتقل تلقائياً للوضع الأساسي (`baseline`) لتجنب أخطاء الذاكرة (OOM).
+> - **`Fast Geometric Warp (04)`:** لا يحتاج إلى GPU منفصل، لكن السرعة الفعلية تعتمد على المعالج ودقة الصورة ويجب قياسها على جهاز العرض.
+> - **`AI Model (03_AI_Models)` (`TryOnRefinerUNet`):** موديل تحسين محلي اختياري. ملف checkpoint غير مضمّن في Git؛ عند غيابه يستخدم التطبيق مسار الـfallback الهندسي.
 
 ---
 
@@ -107,5 +100,5 @@ python run.py --photo person.jpg --garment shirt.jpg --out result.png
 لتشغيل جميع اختبارات الوحدات والتكامل والنظام الكامل عبر الموديولات الأربعة:
 
 ```bash
-pytest 01_Computer_Vision/tests 02_Image_Processing/tests 03_AI_Models/tests 04_Virtual_TryOn/tests Tests -v
+pytest 01_Computer_Vision/tests 02_Image_Processing/tests 03_AI_Models/tests 04_Virtual_TryOn/tests 05_Frontend_Backend/backend/tests -v
 ```

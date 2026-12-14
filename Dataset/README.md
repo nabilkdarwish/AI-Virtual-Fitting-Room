@@ -12,8 +12,8 @@
 ## الأعداد
 
 - 3,307 صورة ملابس من الكتالوج الأساسي.
-- 52 صورة من HD Studio.
-- الإجمالي: 3,359 صورة.
+- 61 صورة من HD Studio.
+- الإجمالي: 3,368 صورة.
 
 المصدر الأساسي هو [Fashion Product Images Small](https://huggingface.co/datasets/ashraq/fashion-product-images-small). عُزلت الملابس باستخدام نموذج [SegFormer Clothes Parser](https://huggingface.co/mattmdjaga/segformer_b2_clothes)، مع مراجعة الصور التي لم ينتج عنها قناع ملابس موثوق.
 

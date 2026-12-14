@@ -44,6 +44,8 @@ class GarmentItem:
     dataset_source: str = ""
     sub_category: str = ""
     crop_bottom_ratio: float | None = None
+    body_length_profile: str = ""
+    hem_extension_ratio: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -58,6 +60,8 @@ class GarmentItem:
             "dataset_source": self.dataset_source,
             "sub_category": self.sub_category,
             "crop_bottom_ratio": self.crop_bottom_ratio,
+            "body_length_profile": self.body_length_profile,
+            "hem_extension_ratio": self.hem_extension_ratio,
         }
 
 
@@ -106,9 +110,68 @@ def is_garment_modest(article_type: str, product_name: str = "") -> bool:
 
 def normalize_clothing_type(clothing_type: str | None, article_type: str = "") -> str:
     """Normalize arbitrary catalog strings into canonical 'Tops', 'Bottoms', 'Dresses', or 'Other'."""
-    raw = (clothing_type or "").strip().casefold()
-    art = article_type.strip().casefold()
-    if raw in {"tops", "top", "upper", "outerwear", "topwear"} or art in {
+    raw = " ".join((clothing_type or "").strip().casefold().replace("_", " ").replace("-", " ").split())
+    art = " ".join(article_type.strip().casefold().replace("_", " ").replace("-", " ").split())
+
+    # Resolve specific article_type BEFORE broad label so mislabeled catalog rows never fit wrong slots.
+    if art in {
+        "jeans",
+        "trousers",
+        "pants",
+        "lounge pants",
+        "shorts",
+        "skirts",
+        "track pants",
+        "leggings",
+        "jeggings",
+        "capris",
+        "salwar",
+        "patiala",
+        "churidar",
+        "tights",
+    }:
+        return "Bottoms"
+    if art in {"dresses", "jumpsuit", "rompers", "romper"}:
+        return "Dresses"
+    if art in {
+        "clothing set",
+        "clothing sets",
+        "set",
+        "sets",
+        "two piece set",
+        "two piece sets",
+        "outfit set",
+        "outfit sets",
+        "co ord set",
+        "co ord sets",
+        "coord set",
+        "coord sets",
+        "kurta sets",
+        "kurta set",
+        "tracksuits",
+        "tracksuit",
+        "suit",
+        "suits",
+        "tuxedo",
+        "tuxedos",
+        "two piece suit",
+        "three piece suit",
+        "apparel set",
+        "lehenga choli",
+        "salwar and dupatta",
+        "dupatta",
+        "suspenders",
+        "sarees",
+        "saree",
+        "ties",
+        "caps",
+        "scarves",
+        "mufflers",
+        "stoles",
+        "stockings",
+    }:
+        return "Other"
+    if art in {
         "shirts",
         "tshirts",
         "jackets",
@@ -124,32 +187,12 @@ def normalize_clothing_type(clothing_type: str | None, article_type: str = "") -
         "tops",
     }:
         return "Tops"
-    if raw in {"bottoms", "bottom", "lower", "bottomwear"} or art in {
-        "jeans",
-        "trousers",
-        "pants",
-        "shorts",
-        "skirts",
-        "track pants",
-        "leggings",
-        "jeggings",
-        "capris",
-        "salwar",
-        "patiala",
-        "churidar",
-    }:
+    if raw in {"bottoms", "bottom", "lower", "bottomwear"}:
         return "Bottoms"
-    if raw in {"dresses", "dress", "full", "one_piece", "one-piece"} or art in {
-        "dresses",
-        "jumpsuit",
-        "rompers",
-        "clothing set",
-        "kurta sets",
-        "tracksuits",
-    }:
+    if raw in {"dresses", "dress", "full", "one piece"}:
         return "Dresses"
-    if art in {"dupatta", "suspenders", "ties", "caps", "scarves", "stoles", "mufflers", "sarees"}:
-        return "Other"
+    if raw in {"tops", "top", "upper", "outerwear", "topwear"}:
+        return "Tops"
     return "Tops" if raw == "" else "Other"
 
 
@@ -761,6 +804,12 @@ class GarmentLoader:
                 if not img_path.is_file():
                     continue
                 seen_ids.add(pid)
+                try:
+                    hem_extension_ratio = (
+                        float(rec["hem_extension_ratio"]) if rec.get("hem_extension_ratio") is not None else None
+                    )
+                except (TypeError, ValueError):
+                    hem_extension_ratio = None
                 items.append(
                     GarmentItem(
                         product_id=pid,
@@ -774,6 +823,8 @@ class GarmentLoader:
                         dataset_source=str(rec.get("dataset_source", "")),
                         sub_category=str(rec.get("sub_category", "")),
                         crop_bottom_ratio=float(rec["crop_bottom_ratio"]) if rec.get("crop_bottom_ratio") else None,
+                        body_length_profile=str(rec.get("body_length_profile", "")),
+                        hem_extension_ratio=hem_extension_ratio,
                     )
                 )
 
@@ -835,7 +886,9 @@ class GarmentLoader:
         if not isinstance(image, np.ndarray) or image.ndim != 3 or image.shape[2] not in (3, 4):
             raise ValueError(f"Expected (H, W, 3) RGB or (H, W, 4) RGBA array, got {getattr(image, 'shape', None)}.")
 
-        norm_type = normalize_clothing_type(clothing_type)
+        meta = dict(metadata or {})
+        declared_type = meta.get("clothing_type") if clothing_type is None else clothing_type
+        norm_type = normalize_clothing_type(declared_type or "Tops", str(meta.get("article_type", "")))
         arr = np.clip(image, 0, 255).astype(np.uint8) if image.dtype != np.uint8 else image
 
         # Crop attached studio shoes when annotated (e.g. HDM006 / HDM011 trousers)

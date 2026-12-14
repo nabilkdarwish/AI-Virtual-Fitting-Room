@@ -16,6 +16,45 @@ except ImportError:
     from tryon_config import DEFAULT_TRYON_CONFIG, TryOnConfig
 
 
+def _top_hem_extension_ratio(garment: LoadedGarment) -> float:
+    """Return the body-length extension below a regular hip-length top, in shoulder widths."""
+    metadata = garment.metadata or {}
+    explicit = metadata.get("hem_extension_ratio")
+    if explicit is not None:
+        try:
+            value = float(explicit)
+            if math.isfinite(value):
+                return float(np.clip(value, 0.0, 1.5))
+        except (TypeError, ValueError):
+            pass
+
+    profile = str(metadata.get("body_length_profile", metadata.get("hem_length", ""))).strip().casefold()
+    profile_ratios = {
+        "hip": 0.0,
+        "regular": 0.0,
+        "long": 0.45,
+        "longline": 0.45,
+        "tunic": 0.45,
+        "mid-thigh": 0.55,
+        "thigh": 0.55,
+        "knee": 1.0,
+    }
+    if profile in profile_ratios:
+        return profile_ratios[profile]
+
+    article = str(metadata.get("article_type", "")).strip().casefold()
+    if article in {"kurta", "kurtas", "kurti", "kurtis", "tunic", "tunics"}:
+        return 0.45
+
+    name = str(metadata.get("product_name", "")).strip().casefold()
+    if "longline" in name or any(
+        phrase in name
+        for phrase in ("long shirt", "long tunic", "long kurta", "long coat", "long cardigan")
+    ):
+        return 0.45
+    return 0.0
+
+
 @dataclass
 class ArticulatedPartGeometry:
     """Target pose-following warp correspondence for a single garment sub-part (torso/sleeve/pelvis/leg)."""
@@ -541,8 +580,9 @@ class GarmentAligner:
             vr_pfx = "right" if mp_left_is_viewer_left else "left"
 
             # 1. Tailored full-shoulder torso mesh (covers collar + both shoulders cleanly in one piece!)
-            y_hem = torso_h + 0.05 * sw
-            if mask_y_bottom is not None:
+            hem_extension = _top_hem_extension_ratio(garment)
+            y_hem = torso_h + (0.05 + hem_extension) * sw
+            if mask_y_bottom is not None and hem_extension == 0.0:
                 mask_reach = (mask_y_bottom - float(sh_center[1])) + 2.0
                 # Allow longer hems on static photos when user wears a long tunic/shirt underneath
                 if (torso_h - 0.04 * sw) <= mask_reach <= (torso_h + 0.22 * sw):
@@ -859,8 +899,9 @@ class GarmentAligner:
                 w_hem = torso_fit_w * row_ratios[3] * hip_taper
 
             # 2. Vertical fit: collarbone neckline -> true hip/belt hem (never stretching over trousers)
-            y_hem = torso_h + 0.02 * sw
-            if mask_y_bottom is not None:
+            hem_extension = _top_hem_extension_ratio(garment)
+            y_hem = torso_h + (0.02 + hem_extension) * sw
+            if mask_y_bottom is not None and hem_extension == 0.0:
                 mask_reach = (mask_y_bottom - float(sh_center[1])) + 2.0
                 # Clamp mask hem strictly around the real hip/belt line
                 min_hem = torso_h - 0.05 * sw

@@ -412,6 +412,10 @@ class LiveMirrorService:
                     new_bottom = None
             elif product_id is not None:
                 item = self.get_item(product_id)
+                if item.clothing_type == "Other":
+                    raise ValueError(
+                        f"{item.product_id} is a set or accessory and cannot be fitted as a single garment yet."
+                    )
                 is_bottom = item.clothing_type == "Bottoms"
                 if slot == "bottom" and not is_bottom:
                     raise ValueError(f"{item.product_id} is {item.clothing_type}; it cannot be worn in the bottom slot.")
@@ -432,9 +436,13 @@ class LiveMirrorService:
                         new_top = None
                     else:
                         item = self.get_item(top_id)
-                        if item.clothing_type == "Bottoms":
-                            raise ValueError(f"{top_id} is Bottoms; it cannot be worn in the top slot.")
+                        if item.clothing_type not in {"Tops", "Dresses"}:
+                            raise ValueError(
+                                f"{top_id} is {item.clothing_type}; only Tops or Dresses fit the top slot."
+                            )
                         new_top = item.product_id
+                        if item.clothing_type == "Dresses":
+                            new_bottom = None
                 if bottom_id is not None:
                     if bottom_id == "":
                         new_bottom = None
@@ -443,6 +451,9 @@ class LiveMirrorService:
                         if item.clothing_type != "Bottoms":
                             raise ValueError(f"{bottom_id} is {item.clothing_type}; only Bottoms fit the bottom slot.")
                         new_bottom = item.product_id
+
+            if new_top and new_bottom and self._is_dress(new_top):
+                raise ValueError("A Dress is a full-body garment and cannot be combined with Bottoms.")
 
             if selected is not None:
                 self._last_selected_id = selected

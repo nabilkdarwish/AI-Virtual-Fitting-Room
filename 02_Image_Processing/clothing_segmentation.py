@@ -465,8 +465,13 @@ def detect_clothing_region(
             active_mask = upper_mask
             active_target = "upper"
     elif structure == "two_piece":
-        # Never apply the whole-piece/full mask when the outfit has separate top and bottom parts
-        if req_target == "lower":
+        # A selected dress/jumpsuit must replace both pieces of the outfit currently worn.
+        # For top or bottom garments, keep the original slot-specific behavior.
+        if req_target == "catalog_full":
+            full_mask = all_clothes.copy()
+            active_mask = full_mask
+            active_target = "full"
+        elif req_target == "lower":
             active_mask = lower_mask
             active_target = "lower"
         elif req_target == "upper":
